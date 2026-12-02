@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react'
 import { Chess } from 'chess.js'
 import BoardPanel from '../components/BoardPanel.jsx'
 import ChatPanel from '../components/ChatPanel.jsx'
+import MoveRecord from '../components/MoveRecord.jsx'
 import UserBar from '../components/UserBar.jsx'
 import { PIECE_IMAGES } from '../lib/pieces.js'
 import { userHeaders } from '../lib/session.js'
@@ -499,8 +500,6 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
 
         <ChatPanel
           messages={state.messages}
-          activeNodes={activeNodes}
-          withdrawnNodes={withdrawnNodes}
           onSend={handleSend}
           sending={sending}
           mode={mode}
@@ -508,6 +507,8 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
           availableModels={availableModels}
           onModelChange={setModel}
         />
+
+        <MoveRecord activeNodes={activeNodes} withdrawnNodes={withdrawnNodes} />
       </div>
 
       {promotion && (

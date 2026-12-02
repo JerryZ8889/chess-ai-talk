@@ -445,8 +445,10 @@ button.primary:hover:not(:disabled),
   font-size: 15px;
 }
 
-/* 逐步记录 */
+/* 逐步记录：在棋盘和对话区下面单独占一整行（flex-basis 100%），左边和棋盘卡对齐 */
 .move-section {
+  flex: 1 1 100%;
+  min-width: 0;
   padding: 20px 24px;
   display: flex;
   flex-direction: column;

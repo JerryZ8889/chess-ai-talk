@@ -1,5 +1,4 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { stepLabel } from '../lib/gameTree.js'
 
 // 和 styles.css 里切成手机排版的宽度一致
 const NARROW_QUERY = '(max-width: 760px)'
@@ -36,46 +35,8 @@ function MessageText({ text }) {
   )
 }
 
-function MoveButton({ node, active, withdrawn }) {
-  return (
-    <div
-      className={`move-chip ${active ? '' : 'withdrawn'}`}
-      title={stepLabel(node)}
-    >
-      <span className="move-index">{node.moveNumber}.</span>
-      <span className="move-san">{node.san}</span>
-      {!active && <span className="withdrawn-mark">已撤回</span>}
-    </div>
-  )
-}
-
-// 主线按回合排成一行一回合：回合号 + 白方一步 + 黑方一步
-function groupByTurn(nodes) {
-  const turns = []
-  for (const node of nodes) {
-    let turn = turns[turns.length - 1]
-    if (!turn || turn.moveNumber !== node.moveNumber || (node.color === 'w' && turn.w)) {
-      turn = { moveNumber: node.moveNumber, w: null, b: null }
-      turns.push(turn)
-    }
-    turn[node.color === 'b' ? 'b' : 'w'] = node
-  }
-  return turns
-}
-
-function TurnChip({ node }) {
-  if (!node) return <span className="move-chip empty" aria-hidden="true" />
-  return (
-    <span className="move-chip" title={stepLabel(node)}>
-      {node.san}
-    </span>
-  )
-}
-
 export default function ChatPanel({
   messages,
-  activeNodes,
-  withdrawnNodes,
   onSend,
   sending,
   mode,
@@ -88,20 +49,27 @@ export default function ChatPanel({
   const inputRef = useRef(null)
   const messagesRef = useRef(null)
   const messageElsRef = useRef({})
-  const lastUserMessageIdRef = useRef(
-    [...messages].reverse().find((message) => message.role === 'user')?.id || null
-  )
+  const lastUserMessageIdRef = useRef(null)
+  const justSentRef = useRef(false)
 
-  // 发送新问题后，把这条用户消息滚到对话区最上方；AI 回答追加时不再滚动
+  // 两种滚动：
+  // - 自己刚发的问题：把这条滚到对话区最上方，下面接着看回答；AI 回答追加时不再滚动
+  // - 进入对局页、或云端读回了这局的对话：直接滚到最底下，看到最新的内容
   useLayoutEffect(() => {
     const lastUser = [...messages].reverse().find((message) => message.role === 'user')
     if (!lastUser || lastUser.id === lastUserMessageIdRef.current) return
     lastUserMessageIdRef.current = lastUser.id
     const container = messagesRef.current
-    const el = messageElsRef.current[lastUser.id]
-    if (container && el) {
-      const offset = el.getBoundingClientRect().top - container.getBoundingClientRect().top
-      container.scrollTop += offset
+    if (!container) return
+    if (justSentRef.current) {
+      justSentRef.current = false
+      const el = messageElsRef.current[lastUser.id]
+      if (el) {
+        const offset = el.getBoundingClientRect().top - container.getBoundingClientRect().top
+        container.scrollTop += offset
+      }
+    } else {
+      container.scrollTop = container.scrollHeight
     }
   }, [messages])
 
@@ -126,6 +94,7 @@ export default function ChatPanel({
     event.preventDefault()
     const value = text.trim()
     if (!value || sending) return
+    justSentRef.current = true
     onSend(value)
     setText('')
   }
@@ -209,33 +178,6 @@ export default function ChatPanel({
             发送
           </button>
         </form>
-      </section>
-
-      <section className="move-section">
-        <h3>逐步记录</h3>
-        {activeNodes.length === 0 && <span className="muted">还没走棋</span>}
-        {activeNodes.length > 0 && (
-          <div className="move-list">
-            {groupByTurn(activeNodes).map((turn, index) => (
-              <div className="move-turn" key={`${turn.moveNumber}-${index}`}>
-                <span className="move-index">{turn.moveNumber}.</span>
-                <TurnChip node={turn.w} />
-                <TurnChip node={turn.b} />
-              </div>
-            ))}
-          </div>
-        )}
-
-        {withdrawnNodes.length > 0 && (
-          <div className="withdrawn-section">
-            <h4>已撤回的变化</h4>
-            <div className="move-list">
-              {withdrawnNodes.map((node) => (
-                <MoveButton key={node.id} node={node} active={false} withdrawn />
-              ))}
-            </div>
-          </div>
-        )}
       </section>
     </div>
   )
