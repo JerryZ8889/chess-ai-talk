@@ -109,6 +109,8 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
   const [notice, setNotice] = useState(null)
   // 这会儿实际在想的是哪个模型（换模型接手时和下拉框不一样）
   const [workingModel, setWorkingModel] = useState(null)
+  // 正在进行的这次 AI 走棋：悔棋时用它掐掉请求；过时的那次回来什么都不做
+  const aiRunRef = useRef(null)
 
   const currentNode = state.nodes[state.currentId]
   const game = useMemo(() => new Chess(currentNode.fenAfter), [currentNode.fenAfter])
@@ -199,6 +201,9 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
       .catch(() => setMode('offline'))
   }, [])
 
+  // 离开这局时，AI 还在想就不等了
+  useEffect(() => () => aiRunRef.current?.abort(), [])
+
   useEffect(() => {
     localStorage.setItem(MODEL_STORAGE_KEY, model)
   }, [model])
@@ -216,7 +221,8 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
   // 顺序：先用选的模型，然后 GPT-OSS、Gemini（不找试用模型接手：它们都慢）。
   // 下拉框：选的模型是「等待超时」时不换（试用模型偶尔排队，下次还先用它）；
   // 是没额度、太忙、出错等其他原因时，换成接手成功的那个模型。
-  async function askModels(kind, buildBody) {
+  // signal：用户悔棋掐掉了这次，就安静地收手——不弹窗、不换模型、不再找下一个。
+  async function askModels(kind, buildBody, signal) {
     const chain = [model, ...availableModels.filter((id) => id !== model && !mediumOnly.includes(id))]
     let firstReason = null
     for (let i = 0; i < chain.length; i += 1) {
@@ -227,7 +233,8 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
         const response = await fetch(`/api/${kind}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify(buildBody(current))
+          body: JSON.stringify(buildBody(current)),
+          signal
         })
         data = await response.json().catch(() => ({}))
         if (!response.ok) {
@@ -236,6 +243,7 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
       } catch (err) {
         data = { failure: { reason: 'error', text: `连不上网站后台：${err.message}` } }
       }
+      if (signal?.aborted) return null
       if (!data.failure) {
         if (i > 0 && firstReason !== 'timeout') setModel(current)
         return data
@@ -303,6 +311,9 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
     const legal = serializeMoves(g.moves({ verbose: true }))
     if (legal.length === 0) return
 
+    aiRunRef.current?.abort()
+    const run = new AbortController()
+    aiRunRef.current = run
     setThinking(true)
     setError('')
     let response
@@ -314,7 +325,10 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
       history,
       model: useModel,
       difficulty: effectiveDifficulty
-    }))
+    }), run.signal)
+    // 等的时候用户悔棋了：这次作废，「思考中」已由悔棋收掉
+    if (run.signal.aborted) return
+    aiRunRef.current = null
     if (!data?.move) {
       setThinking(false)
       return
@@ -386,10 +400,17 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
     return tryUserMove(sourceSquare, targetSquare)
   }
 
+  // AI 思考时也能悔棋：掐掉这次请求，撤回你刚走的那步
   function handleUndo() {
-    if (thinking || sending) return
+    if (sending) return
     const target = getUndoTargetId(state)
     if (!target) return
+    if (aiRunRef.current) {
+      aiRunRef.current.abort()
+      aiRunRef.current = null
+      setThinking(false)
+      setWorkingModel(null)
+    }
     setState((prev) => ({ ...prev, currentId: target }))
     setSelectedSquare(null)
     setDragSource(null)
@@ -477,7 +498,7 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
               重试 AI
             </button>
           )}
-          <button type="button" onClick={handleUndo} disabled={thinking || sending || activeNodes.length === 0}>
+          <button type="button" onClick={handleUndo} disabled={sending || activeNodes.length === 0}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
             悔棋
           </button>

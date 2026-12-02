@@ -397,7 +397,8 @@ function describeHttpError(status, code, message) {
 }
 
 // 只用这一个模型试一次。换不换模型由网页决定（每换一次都能马上告诉用户）
-async function callLLM(messages, model, temperature, effort, deadline) {
+// cancelSignal：网页不等了（用户在 AI 思考时悔棋）就跟着停，不再白耗模型额度
+async function callLLM(messages, model, temperature, effort, deadline, cancelSignal) {
   const chosenModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
   const config = MODEL_CONFIG[chosenModel]
   // 这次最多等多久：模型自己的时限和整个请求剩下的时间，取短的
@@ -406,6 +407,8 @@ async function callLLM(messages, model, temperature, effort, deadline) {
   if (waitMs < 5000) throw slowError()
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), waitMs)
+  const onCancel = () => controller.abort()
+  cancelSignal?.addEventListener('abort', onCancel)
   let response
   let raw
   try {
@@ -426,10 +429,12 @@ async function callLLM(messages, model, temperature, effort, deadline) {
     })
     raw = await response.text()
   } catch (error) {
+    if (cancelSignal?.aborted) throw modelFailure(chosenModel, 'cancelled', '网页不等了（用户悔棋）')
     if (error?.name === 'AbortError') throw slowError()
     throw modelFailure(chosenModel, 'error', `连不上服务方：${String(error?.message || error).slice(0, 100)}`)
   } finally {
     clearTimeout(timer)
+    cancelSignal?.removeEventListener('abort', onCancel)
   }
   if (!response.ok) {
     let payload = {}
@@ -503,6 +508,11 @@ app.post('/api/move', async (req, res) => {
     const { fen, legalMoves, history, retryNote, model, difficulty } = req.body || {}
     const usedModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
     const deadline = Date.now() + REQUEST_BUDGET_MS
+    // 网页断开（用户在 AI 思考时悔棋）就停掉对模型的请求
+    const cancel = new AbortController()
+    res.on('close', () => {
+      if (!res.writableEnded) cancel.abort()
+    })
     if (!Array.isArray(legalMoves) || legalMoves.length === 0) {
       return res.status(400).json({ error: '当前没有可选着法，请把合法着法清单传过来' })
     }
@@ -539,7 +549,7 @@ app.post('/api/move', async (req, res) => {
           }
         ]
         try {
-          const completion = await callLLM(messages, usedModel, 0.7, effortFor(usedModel, difficulty), deadline)
+          const completion = await callLLM(messages, usedModel, 0.7, effortFor(usedModel, difficulty), deadline, cancel.signal)
           let parsed
           try {
             parsed = extractJson(completion.text)
@@ -583,6 +593,7 @@ app.post('/api/move', async (req, res) => {
       }
     }
 
+    if (cancel.signal.aborted) return
     if (failure) {
       return res.json({ move: null, source: 'failure', model: usedModel, failure })
     }
