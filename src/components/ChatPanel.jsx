@@ -21,27 +21,23 @@ function MessageText({ text }) {
   )
 }
 
-function MoveButton({ node, active, isFocus, withdrawn, onClick }) {
+function MoveButton({ node, active, withdrawn }) {
   return (
-    <button
-      type="button"
-      className={`move-chip ${active ? '' : 'withdrawn'} ${isFocus ? 'focus' : ''}`}
-      onClick={() => onClick(node.id)}
-      title={`点击后讨论：${stepLabel(node)}`}
+    <div
+      className={`move-chip ${active ? '' : 'withdrawn'}`}
+      title={stepLabel(node)}
     >
       <span className="move-index">{node.moveNumber}.</span>
       <span className="move-san">{node.san}</span>
       {!active && <span className="withdrawn-mark">已撤回</span>}
-    </button>
+    </div>
   )
 }
 
 export default function ChatPanel({
   messages,
-  focusStep,
   activeNodes,
   withdrawnNodes,
-  onFocus,
   onSend,
   sending,
   mode,
@@ -105,7 +101,7 @@ export default function ChatPanel({
       <div className="chat-title">
         <div>
           <h2>边下边聊</h2>
-          <p>你问，我才答。想细聊哪一手，点棋步记录里那一步。</p>
+          <p>你问，我才答。整盘棋的来龙去脉我都记着。</p>
         </div>
         <div className="chat-tools">
           <label className="model-switch" title="走棋和对话都使用这个模型">
@@ -174,29 +170,16 @@ export default function ChatPanel({
         <div className="move-list">
           {activeNodes.length === 0 && <span className="muted">还没走棋</span>}
           {activeNodes.map((node) => (
-            <MoveButton
-              key={node.id}
-              node={node}
-              active
-              isFocus={focusStep?.id === node.id}
-              onClick={onFocus}
-            />
+            <MoveButton key={node.id} node={node} active />
           ))}
         </div>
 
         {withdrawnNodes.length > 0 && (
           <div className="withdrawn-section">
-            <h4>已撤回的变化（仍可讨论）</h4>
+            <h4>已撤回的变化</h4>
             <div className="move-list">
               {withdrawnNodes.map((node) => (
-                <MoveButton
-                  key={node.id}
-                  node={node}
-                  active={false}
-                  isFocus={focusStep?.id === node.id}
-                  withdrawn
-                  onClick={onFocus}
-                />
+                <MoveButton key={node.id} node={node} active={false} withdrawn />
               ))}
             </div>
           </div>

@@ -9,7 +9,6 @@ import {
   getActiveNodes,
   getUndoTargetId,
   getWithdrawnNodes,
-  isNodeActive,
   loadState,
   makeNodeId,
   normalizeState
@@ -95,14 +94,6 @@ export default function App() {
   const gameOver = game.isGameOver()
   const activeNodes = useMemo(() => getActiveNodes(state), [state])
   const withdrawnNodes = useMemo(() => getWithdrawnNodes(state), [state])
-
-  const focusNode = state.focusId ? state.nodes[state.focusId] : null
-  const focusStep = focusNode
-    ? {
-        ...focusNode,
-        status: isNodeActive(state, focusNode.id) ? 'active' : 'withdrawn'
-      }
-    : null
 
   const lastMove = currentNode.id === ROOT_ID
     ? null
@@ -358,15 +349,19 @@ export default function App() {
   }
 
   async function handleSend(question) {
-    const targetId = state.focusId
-    const targetNode = targetId ? state.nodes[targetId] : null
     const userMessage = {
       id: makeNodeId(),
       role: 'user',
       text: question,
-      focusId: targetId,
       time: Date.now()
     }
+
+    const compactStep = (node) => ({
+      moveNumber: node.moveNumber,
+      color: node.color,
+      san: node.san,
+      privateNote: node.privateNote || ''
+    })
 
     setState((prev) => ({ ...prev, messages: [...prev.messages, userMessage] }))
     setSending(true)
@@ -379,19 +374,11 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           question,
-          focusStep: targetNode && targetNode.id !== ROOT_ID
-            ? {
-                ...targetNode,
-                status: isNodeActive(state, targetId) ? 'active' : 'withdrawn'
-              }
-            : null,
           currentFen: currentNode.fenAfter,
           activeLine: activeNodes.map((node) => node.san),
-          withdrawn: withdrawnNodes.map((node) => `第 ${node.moveNumber} 回合 ${node.san}（已撤回）`),
-          history: state.messages.slice(-8).map((message) => ({
-            role: message.role,
-            text: message.text
-          })),
+          steps: activeNodes.map(compactStep),
+          withdrawnSteps: withdrawnNodes.map(compactStep),
+          history: state.messages.filter((message) => message.role === 'user').slice(-6).map((message) => message.text),
           model
         })
       })
@@ -423,22 +410,11 @@ export default function App() {
       id: makeNodeId(),
       role: 'ai',
       text: answer,
-      focusId: targetId,
       source,
       time: Date.now()
     }
 
-    setState((prev) => {
-      const prevNode = prev.nodes[targetId]
-      const qa = prevNode
-        ? [...(prevNode.qa || []), { question, answer }]
-        : []
-      return {
-        ...prev,
-        messages: [...prev.messages, aiMessage],
-        nodes: prevNode ? { ...prev.nodes, [targetId]: { ...prevNode, qa } } : prev.nodes
-      }
-    })
+    setState((prev) => ({ ...prev, messages: [...prev.messages, aiMessage] }))
     setSending(false)
   }
 
@@ -507,10 +483,8 @@ export default function App() {
 
         <ChatPanel
           messages={state.messages}
-          focusStep={focusStep}
           activeNodes={activeNodes}
           withdrawnNodes={withdrawnNodes}
-          onFocus={(id) => setState((prev) => ({ ...prev, focusId: id }))}
           onSend={handleSend}
           sending={sending}
           mode={mode}

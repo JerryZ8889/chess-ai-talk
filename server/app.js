@@ -91,24 +91,26 @@ function extractJson(text) {
 
 const PIECE_CN = { p: '兵', n: '马', b: '象', r: '车', q: '后', k: '王' }
 
-// 把主线棋谱还原成中文明细，作为模型唯一可引用的事实依据
-function describeMainLine(sanLine) {
-  if (!Array.isArray(sanLine)) return []
+// 把主线棋谱还原成中文明细，并附上每步当时的想法，作为模型唯一可引用的事实依据
+function describeMainLine(steps, sanLine) {
+  const source = Array.isArray(steps) && steps.length ? steps : (Array.isArray(sanLine) ? sanLine.map((san) => ({ san })) : [])
   const chess = new Chess()
   const out = []
-  for (const san of sanLine) {
+  for (const step of source) {
+    const san = String(step?.san || step || '')
     try {
-      const move = chess.move(String(san))
-      if (!move) break
+      const move = chess.move(san)
+      if (!move) continue
       const ply = out.length + 1
       const side = move.color === 'w' ? '白方' : '黑方'
       const piece = PIECE_CN[move.piece] || '兵'
       const captured = move.captured ? PIECE_CN[move.captured] || '棋子' : ''
+      const note = String(step?.privateNote || '').trim()
       out.push(
-        `第 ${Math.ceil(ply / 2)} 回合${side}：${piece}从 ${move.from} 走到 ${move.to}${captured ? `，吃掉${captured}` : ''}`
+        `第 ${Math.ceil(ply / 2)} 回合${side}：${piece}从 ${move.from} 走到 ${move.to}${captured ? `，吃掉${captured}` : ''}${note ? `。当时记下的想法（可能与事实不符，棋子、格子、吃子一律以本条描述为准）：${note}` : ''}`
       )
     } catch {
-      break
+      continue
     }
   }
   return out
@@ -122,7 +124,6 @@ function trimRepeatedText(text) {
   if (match) {
     s = s.slice(0, match.index + match[1].length).trim()
     if (s && !/[。！？.!?]$/.test(s)) s += '。'
-    s += '\n（回答已截断，避免重复）'
   }
   return s
 }
@@ -174,7 +175,15 @@ async function callLLM(messages, model = DEFAULT_MODEL, temperature = 0.7) {
     empty.retryable = true
     throw empty
   }
-  return String(content)
+  const result = { text: String(content) }
+  const details = data?.usage?.prompt_tokens_details
+  if (details && typeof details.cached_tokens === 'number') {
+    result.cache = {
+      cached: details.cached_tokens,
+      prompt: Number(data?.usage?.prompt_tokens) || 0
+    }
+  }
+  return result
 }
 
 async function callWithFallback(messages, preferredModel, temperature = 0.7) {
@@ -185,9 +194,10 @@ async function callWithFallback(messages, preferredModel, temperature = 0.7) {
 
   for (const model of order) {
     try {
-      const text = await callLLM(messages, model, temperature)
+      const result = await callLLM(messages, model, temperature)
       return {
-        text,
+        text: result.text,
+        cache: result.cache,
         model,
         switchedFrom: model === first ? null : first,
         switchReason: firstReason
@@ -239,22 +249,12 @@ function mockMove(legalMoves) {
   }
 }
 
-function mockChat({ question, focusStep }) {
+function mockChat({ question }) {
   const q = String(question || '').trim()
   if (/下一步|怎么走|建议|走什么|该走/.test(q)) {
     return '轮到你走了。我倒是想看看你会不会先把中心占住；我自己接下来打算把王前那点隐患补一补，你走完我再想怎么应对。'
   }
-  if (focusStep) {
-    const mine = focusStep.color === 'b'
-    const status = focusStep.status === 'withdrawn'
-      ? '（这步后来被悔棋撤掉了，不在当前主线了）'
-      : ''
-    const reason = focusStep.privateNote || '当时主要是保持局面平衡，不急着把弱点暴露出来。'
-    return mine
-      ? `第 ${focusStep.moveNumber} 回合那步是我走的${status}。我当时想的是：${reason} 你要是问的是另一回合，点棋步记录里那一步再问我。`
-      : `第 ${focusStep.moveNumber} 回合你走的那步${status}。我当时看着，感觉你是在想法把子力往中心靠，我就打算先稳住，再看机会。`
-  }
-  return '还没有具体哪一步可聊。你先走一步，或者点棋步记录里的某一步问我。'
+  return '我记着这盘棋的每一步。你可以直接问我哪一步为什么那么走，或者把这好几步连起来问。'
 }
 
 app.post('/api/move', async (req, res) => {
@@ -370,42 +370,45 @@ app.post('/api/move', async (req, res) => {
 
 app.post('/api/chat', async (req, res) => {
   try {
-    const { question, focusStep, currentFen, activeLine, withdrawn, history, model } = req.body || {}
+    const { question, currentFen, activeLine, steps, withdrawnSteps, history, model } = req.body || {}
     const usedModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
     const cleanQuestion = String(question || '').trim()
     if (!cleanQuestion) return res.status(400).json({ error: '问题不能为空' })
 
     if (MODE !== 'llm') {
       return res.json({
-        answer: mockChat({ question: cleanQuestion, focusStep }),
+        answer: mockChat({ question: cleanQuestion }),
         source: 'mock',
         model: usedModel
       })
     }
 
-    const sideLabel = (color) => (color === 'w' ? '白方' : '黑方')
-    const focusText = focusStep
-      ? `用户点选了第 ${focusStep.moveNumber} 回合${sideLabel(focusStep.color)}这步：${focusStep.san}。走前局面：${focusStep.fenBefore}。走后局面：${focusStep.fenAfter}。${focusStep.color === 'b' ? '你当时写下的私有理由' : '你当时看到这步时的想法'}：${focusStep.privateNote || '（无）'}。这步的状态：${focusStep.status === 'withdrawn' ? '已撤回的变化' : '当前主线'}。用户就这步问过的问题：${JSON.stringify((focusStep.qa || []).map((item) => item.question))}。注意：用户问的未必就是这步，要根据问题和下面的着法记录判断。`
-      : '用户没有点选任何一步，请根据下面的着法记录和用户的问题，自己判断他问的是哪一步。'
-
-    const lineText = describeMainLine(activeLine).join('\n')
-    const withdrawnText = Array.isArray(withdrawn) && withdrawn.length
-      ? withdrawn.join('；')
+    const lineText = describeMainLine(steps, activeLine).join('\n')
+    // 撤回的着法不在当前主线上，无法从开局重放，直接用记录里的回合和着法名描述
+    const withdrawnText = Array.isArray(withdrawnSteps) && withdrawnSteps.length
+      ? withdrawnSteps.map((step) => {
+          const side = step.color === 'w' ? '白方' : '黑方'
+          const note = String(step.privateNote || '').trim()
+          return `第 ${step.moveNumber} 回合${side} ${step.san}（已撤回）${note ? `。当时记下的想法（可能与事实不符）：${note}` : ''}`
+        }).join('\n')
       : '（无）'
     // 只传用户问过的话：AI 自己以前的回答可能含不实描述，回传会污染当前判断
     const historyText = Array.isArray(history)
-      ? history.filter((m) => m.role === 'user').slice(-6).map((m) => `用户（白方）之前问：${m.text}`).join('\n') || '（无）'
+      ? history.slice(-6).map((text) => `用户（白方）之前问：${text}`).join('\n') || '（无）'
       : '（无）'
 
+    // 缓存优化：不变的规则和棋局记录放前面，每次都会变的提问放最后。
+    // 同一个局面下连续讨论时，前面的部分前缀完全一致，可命中服务商的提示缓存。
+    const rules =
+      '你是一名国际象棋棋手，这一局你执黑，用户执白；你们正在一边下棋一边聊天。必须用第一人称「我」说话：讲你当时为什么这么走、接下来打算怎么走，也可以说说用户那步棋给你什么感觉、你准备怎么应对。不要像解说员、教练或第三方那样客观分析棋面，不要说「黑方认为」「白方这步的意图是」这类旁观口吻。说到自己的棋用「我当时……」，说到用户的棋用「你刚才那步……」。只有用户主动提问时才回答，不要主动开口。\n\n最重要的规则：回答里提到的每一着，必须能在后面的「着法记录」里找到完全对应的描述。记录里没有的着法一律不要说，更不要编造。之前对话里出现过的着法描述也不能当依据——只有「着法记录」里的才算数。先根据用户的问题在着法记录里定位他问的是哪一步或哪几步，再作答；如果问题里的描述和记录对不上，就直说「记录里不是这样」，按记录说清楚实际情况。不要猜棋子走到了哪一格。用户的问题可能横跨好几步，要把相关的几步串起来回答。用户说「刚才」「刚」「刚为什么」时，几乎总是指着法记录末尾那几步里的事；如果记录里有多件事都符合用户描述，必须选离末尾最近的那件，不要翻出十几步以前的旧事来答。只有用户明确说出回合数，或明确说「前面那次」「第一次」时，才回头找更早的着法。\n\n回答用中文，不要重复同一句话或同一个短语。描述任何一步时禁止使用 Nxd2、Bxd2、Qxd2、Nxf4 这类国际棋谱缩写，也禁止 O-O 这类符号，一律写成中文口语：「马走到 d2，吃掉小兵」——先说棋子的中文名（王、后、车、象、马、兵），再说走到哪个格子（保留 a-h 与 1-8 的坐标），如果这步吃了子，要说清楚吃掉的是什么棋子；没吃子就不提。禁止使用 queen、king、rook、bishop、knight、pawn 等英文棋子名。不要写「那格的棋子」这种含糊说法。不要用 Markdown 加粗标记（**）。如果用户问「下一步走什么好」，只给建议，不替用户落子。如果用户问的是已撤回的变化，要明确说那步已经不在当前主线。'
+
+    const gameRecord =
+      `当前局面 FEN：${currentFen || ''}\n\n着法记录（按时间顺序，这是唯一事实依据；每步的棋子、格子、吃子都以此为准。后面附的「当时记下的想法」只是旧笔记，可能与事实不符，不能推翻本条描述）：\n${lineText || '（开局，还没有走子）'}\n\n已撤回的变化：\n${withdrawnText}`
+
     const messages = [
-      {
-        role: 'system',
-        content: '你是一名国际象棋棋手，这一局你执黑，用户执白；你们正在一边下棋一边聊天。必须用第一人称「我」说话：讲你当时为什么这么走、接下来打算怎么走，也可以说说用户那步棋给你什么感觉、你准备怎么应对。不要像解说员、教练或第三方那样客观分析棋面，不要说「黑方认为」「白方这步的意图是」这类旁观口吻。说到自己的棋用「我当时……」，说到用户的棋用「你刚才那步……」。只有用户主动提问时才回答，不要主动开口。\n\n最重要的规则：回答里提到的每一着，必须能在下面「着法记录」里找到完全对应的描述。记录里没有的着法一律不要说，更不要编造。之前对话里出现过的着法描述也不能当依据——只有「着法记录」里的才算数。先根据用户的问题在着法记录里定位他问的是哪一步，再作答；如果问题里的描述和记录对不上，就直说「记录里不是这样」，按记录说清楚实际情况。不要猜棋子走到了哪一格。\n\n回答用中文，控制在 150 字以内，不要重复同一句话或同一个短语，不要列太多条目。描述任何一步时禁止使用 Nxd2、Bxd2、Qxd2、Nxf4 这类国际棋谱缩写，也禁止 O-O 这类符号，一律写成中文口语：「马走到 d2，吃掉小兵」——先说棋子的中文名（王、后、车、象、马、兵），再说走到哪个格子（保留 a-h 与 1-8 的坐标），如果这步吃了子，要说清楚吃掉的是什么棋子；没吃子就不提。禁止使用 queen、king、rook、bishop、knight、pawn 等英文棋子名。不要写「那格的棋子」这种含糊说法。不要用 Markdown 加粗标记（**）。如果用户问「下一步走什么好」，只给建议，不替用户落子。如果用户问的是已撤回的变化，要明确说那步已经不在当前主线。'
-      },
-      {
-        role: 'user',
-        content: `当前局面 FEN：${currentFen || ''}\n\n着法记录（按时间顺序，这是唯一事实依据）：\n${lineText || '（开局，还没有走子）'}\n\n已撤回的变化：${withdrawnText}\n\n${focusText}\n\n最近对话：\n${historyText}\n\n用户这次的问题：${cleanQuestion}`
-      }
+      { role: 'system', content: rules },
+      { role: 'user', content: gameRecord },
+      { role: 'user', content: `用户之前问过：\n${historyText}\n\n用户这次的问题：${cleanQuestion}` }
     ]
 
     try {
@@ -414,6 +417,7 @@ app.post('/api/chat', async (req, res) => {
         answer: trimRepeatedText(completion.text),
         source: 'llm',
         model: completion.model,
+        cache: completion.cache || null,
         switchNotice: completion.switchedFrom
           ? { from: completion.switchedFrom, to: completion.model, reason: completion.switchReason || 'quota' }
           : null
