@@ -81,7 +81,8 @@
 - 两个模型都额度耗尽时，不落子、不编造回答；棋局停在用户刚走完的位置，提示额度已用完，充好值或切换后点「重试 AI」/重新提问即可继续
 - 额度错误是请求发出时就被平台拒绝，不存在「思考到一半才发现」；所以只保留一种处理路径：先自动切备用模型，两个都不行再停下
 - 没有配置密钥时进入「演示模式」：AI 走子和回答由本地规则生成，界面明确标注；配置密钥后自动切换为真实模型
-- 已发布为公开链接：https://chess-ai-talk.vercel.app，部署在 Vercel 组织 `KISSHO K K`
+- 已发布为公开链接，部署在 Vercel 组织 `KISSHO K K` 的项目 `chess-ai-talk`。对外主地址是 https://chess.kissho.school；https://chess.sophia.beer 和 https://chess-ai-talk.vercel.app 也指向同一个站点
+- chess.kissho.school 的解析在阿里云（kissho.school 的 DNS 托管在阿里云解析）：一条 CNAME，`chess` 指向 Vercel 给的地址；Vercel 项目里删掉这个域名或改了目标地址，这条记录要跟着改
 - GitHub 仓库：https://github.com/JerryZ8889/chess-ai-talk（公开，不含密钥）；已连接 Vercel，推送到 `main` 会自动部署
 - 密钥只放在 Vercel 环境变量里（`LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`），不进 GitHub、不进网页
 
