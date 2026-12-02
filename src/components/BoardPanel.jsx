@@ -1,4 +1,35 @@
 import { Chessboard } from 'react-chessboard'
+import { PIECE_IMAGES } from '../lib/pieces.js'
+
+// 颜色见 design/界面样式.md
+const LIGHT_SQUARE = '#EEF6FD'
+const DARK_SQUARE = '#9CC8EE'
+const LAST_MOVE_LIGHT = '#FBEFA6'
+const LAST_MOVE_DARK = '#EFD877'
+const SELECTED = 'rgba(255, 196, 0, 0.55)'
+const TARGET_DOT = 'radial-gradient(circle, rgba(20, 116, 208, 0.45) 21%, transparent 22%)'
+
+// a1 是深格：列 a–h 记 0–7，(列 + 行号) 为奇数就是深格
+function isDarkSquare(square) {
+  return (square.charCodeAt(0) - 97 + Number(square[1])) % 2 === 1
+}
+
+const pieceImgStyle = {
+  width: '100%',
+  height: '100%',
+  padding: '6%',
+  boxSizing: 'border-box',
+  display: 'block',
+  pointerEvents: 'none',
+  userSelect: 'none'
+}
+
+const pieces = Object.fromEntries(
+  Object.entries(PIECE_IMAGES).map(([key, src]) => [
+    key,
+    () => <img src={src} alt="" draggable={false} style={pieceImgStyle} />
+  ])
+)
 
 export default function BoardPanel({
   fen,
@@ -15,22 +46,24 @@ export default function BoardPanel({
   const squareStyles = {}
 
   if (lastMove?.from) {
-    squareStyles[lastMove.from] = { backgroundColor: 'rgba(246, 199, 73, 0.32)' }
-    squareStyles[lastMove.to] = { backgroundColor: 'rgba(246, 199, 73, 0.42)' }
+    for (const square of [lastMove.from, lastMove.to]) {
+      squareStyles[square] = {
+        backgroundColor: isDarkSquare(square) ? LAST_MOVE_DARK : LAST_MOVE_LIGHT
+      }
+    }
   }
 
   if (selectedSquare) {
     squareStyles[selectedSquare] = {
       ...(squareStyles[selectedSquare] || {}),
-      backgroundColor: 'rgba(246, 199, 73, 0.65)'
+      backgroundColor: SELECTED
     }
   }
 
   for (const square of legalTargets || []) {
     squareStyles[square] = {
       ...(squareStyles[square] || {}),
-      background:
-        'radial-gradient(circle, rgba(26, 122, 84, 0.55) 24%, rgba(26, 122, 84, 0) 26%)'
+      backgroundImage: TARGET_DOT
     }
   }
 
@@ -38,7 +71,10 @@ export default function BoardPanel({
     position: fen,
     boardOrientation: 'white',
     squareStyles,
-    showNotation: true,
+    lightSquareStyle: { backgroundColor: LIGHT_SQUARE },
+    darkSquareStyle: { backgroundColor: DARK_SQUARE },
+    pieces,
+    showNotation: false,
     animationDurationInMs: 220,
     allowDragging: !disabled,
     canDragPiece: ({ piece }) => !disabled && canDrag(piece),

@@ -2,6 +2,7 @@ import { useEffect, useMemo, useState } from 'react'
 import { Chess } from 'chess.js'
 import BoardPanel from './components/BoardPanel.jsx'
 import ChatPanel from './components/ChatPanel.jsx'
+import { PIECE_IMAGES } from './lib/pieces.js'
 import {
   ROOT_ID,
   addNode,
@@ -438,14 +439,17 @@ export default function App() {
         </div>
         <div className="top-actions">
           {needsAI && (
-            <button type="button" onClick={() => runAI(state)} disabled={sending}>
+            <button type="button" className="primary" onClick={() => runAI(state)} disabled={sending}>
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 5v6h-6" /></svg>
               重试 AI
             </button>
           )}
           <button type="button" onClick={handleUndo} disabled={thinking || sending || activeNodes.length === 0}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
             悔棋
           </button>
           <button type="button" onClick={handleNewGame} disabled={thinking || sending}>
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 5v14" /><path d="M5 12h14" /></svg>
             新局
           </button>
         </div>
@@ -458,24 +462,33 @@ export default function App() {
 
       <div className="layout">
         <section className="board-panel">
-          <div className="board-status">
+          <div className={`board-status ${needsAI && !thinking ? 'warn' : ''}`}>
             <span className={`status-dot ${thinking ? 'busy' : ''}`} />
             <strong>{statusText}</strong>
             {mode === 'mock' && <span className="demo-badge">演示模式</span>}
           </div>
-          <div className="board-frame">
-            <BoardPanel
-              fen={currentNode.fenAfter}
-              lastMove={lastMove}
-              selectedSquare={selectedSquare}
-              legalTargets={legalTargets}
-              onSquareClick={handleSquareClick}
-              onPieceDrop={handlePieceDrop}
-              onDragStart={setDragSource}
-              onDragCancel={() => setDragSource(null)}
-              canDrag={canDragPiece}
-              disabled={thinking || gameOver || game.turn() !== 'w'}
-            />
+          <div className="board-coords">
+            <div className="rank-labels" aria-hidden="true">
+              {['8', '7', '6', '5', '4', '3', '2', '1'].map((rank) => <span key={rank}>{rank}</span>)}
+            </div>
+            <div className="board-frame">
+              <BoardPanel
+                fen={currentNode.fenAfter}
+                lastMove={lastMove}
+                selectedSquare={selectedSquare}
+                legalTargets={legalTargets}
+                onSquareClick={handleSquareClick}
+                onPieceDrop={handlePieceDrop}
+                onDragStart={setDragSource}
+                onDragCancel={() => setDragSource(null)}
+                canDrag={canDragPiece}
+                disabled={thinking || gameOver || game.turn() !== 'w'}
+              />
+            </div>
+            <div />
+            <div className="file-labels" aria-hidden="true">
+              {['a', 'b', 'c', 'd', 'e', 'f', 'g', 'h'].map((file) => <span key={file}>{file}</span>)}
+            </div>
           </div>
           <p className="board-hint">
             点击棋子看它可以走到哪几个点；也可以直接拖动。
@@ -511,6 +524,9 @@ export default function App() {
                     tryUserMove(choice.from, choice.to, piece)
                   }}
                 >
+                  {PIECE_IMAGES[`w${piece.toUpperCase()}`] && (
+                    <img src={PIECE_IMAGES[`w${piece.toUpperCase()}`]} alt="" />
+                  )}
                   {{ q: '后', r: '车', b: '象', n: '马' }[piece] || piece}
                 </button>
               ))}
