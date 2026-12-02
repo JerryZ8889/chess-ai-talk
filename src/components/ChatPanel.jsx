@@ -1,5 +1,20 @@
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { stepLabel } from '../lib/gameTree.js'
+
+// 和 styles.css 里切成手机排版的宽度一致
+const NARROW_QUERY = '(max-width: 760px)'
+
+// 手机上输入框窄，长提示语会折行被截掉，所以换一句短的
+function useNarrowScreen() {
+  const [narrow, setNarrow] = useState(() => window.matchMedia(NARROW_QUERY).matches)
+  useEffect(() => {
+    const query = window.matchMedia(NARROW_QUERY)
+    const onChange = (event) => setNarrow(event.matches)
+    query.addEventListener('change', onChange)
+    return () => query.removeEventListener('change', onChange)
+  }, [])
+  return narrow
+}
 
 function MessageText({ text }) {
   const lines = String(text || '').split('\n')
@@ -69,6 +84,7 @@ export default function ChatPanel({
   onModelChange
 }) {
   const [text, setText] = useState('')
+  const narrow = useNarrowScreen()
   const inputRef = useRef(null)
   const messagesRef = useRef(null)
   const messageElsRef = useRef({})
@@ -184,7 +200,7 @@ export default function ChatPanel({
             value={text}
             onChange={(event) => setText(event.target.value)}
             onKeyDown={handleKeyDown}
-            placeholder="我想问的，我想讨论的，都可以写出来"
+            placeholder={narrow ? '聊你想聊的' : '我想问的，我想讨论的，都可以写出来'}
             title="Enter 发送，Shift+Enter 换行"
             disabled={sending}
           />
