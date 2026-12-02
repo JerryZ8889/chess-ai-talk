@@ -20,10 +20,13 @@ import {
 // 本机兜底存档按「人 + 对局」分开，两个人在同一台设备上用也不会串
 const localStateKey = (userId, gameId) => `chess-ai-talk-state-v2:${userId}:${gameId}`
 const MODEL_STORAGE_KEY = 'chess-ai-talk-model'
-const MODEL_OPTIONS = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b']
+const MODEL_OPTIONS = ['openai/gpt-oss-120b', 'gemini-3-flash-preview']
+// 走棋难度：初/中 = 模型走棋前想多久；只管走棋，对话不受影响
+const DIFFICULTY_STORAGE_KEY = 'chess-ai-talk-difficulty'
+const DIFFICULTY_OPTIONS = ['easy', 'medium']
 const MODEL_LABELS = {
   'openai/gpt-oss-120b': 'GPT-OSS 120B',
-  'qwen/qwen3.8-27b': 'Qwen 3.8 27B'
+  'gemini-3-flash-preview': 'Gemini 3 Flash'
 }
 function serializeMoves(moves) {
   return moves.map((move) => ({
@@ -79,6 +82,11 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
     return MODEL_OPTIONS.includes(saved) ? saved : MODEL_OPTIONS[0]
   })
   const [availableModels, setAvailableModels] = useState(MODEL_OPTIONS)
+  const [difficulty, setDifficulty] = useState(() => {
+    const saved = localStorage.getItem(DIFFICULTY_STORAGE_KEY)
+    // 以前存过的「难」已取消，回到「中」
+    return DIFFICULTY_OPTIONS.includes(saved) ? saved : 'medium'
+  })
   const [error, setError] = useState('')
   const [notice, setNotice] = useState(null)
 
@@ -174,6 +182,10 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
     localStorage.setItem(MODEL_STORAGE_KEY, model)
   }, [model])
 
+  useEffect(() => {
+    localStorage.setItem(DIFFICULTY_STORAGE_KEY, difficulty)
+  }, [difficulty])
+
   function canDragPiece(piece) {
     if (!piece || thinking || gameOver) return false
     if (!String(piece.pieceType || '').startsWith('w')) return false
@@ -240,7 +252,8 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
           fen: baseNode.fenAfter,
           legalMoves: legal,
           history,
-          model
+          model,
+          difficulty
         })
       })
       const data = await responseRaw.json()
@@ -504,8 +517,12 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
           sending={sending}
           mode={mode}
           model={model}
+          modelLabels={MODEL_LABELS}
           availableModels={availableModels}
           onModelChange={setModel}
+          difficulty={difficulty}
+          onDifficultyChange={setDifficulty}
+          difficultyLocked={thinking}
         />
 
         <MoveRecord activeNodes={activeNodes} withdrawnNodes={withdrawnNodes} />
@@ -541,11 +558,11 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
       {notice && (
         <div className="modal-backdrop">
           <div className="modal notice-modal">
-            <h3>{notice.type === 'switched' ? '模型已自动切换' : '两个模型都暂时不可用'}</h3>
+            <h3>{notice.type === 'switched' ? '模型已自动切换' : '模型都暂时用不了'}</h3>
             <p>
               {notice.type === 'switched'
-                ? `${MODEL_LABELS[notice.from] || notice.from} ${notice.reason === 'empty' ? '这次没有给出结果' : '额度用完或暂时限流'}，已自动切换到 ${MODEL_LABELS[notice.to] || notice.to}。${notice.context === 'chat' ? '刚才的问题已用新模型重新回答。' : '刚才那步已用新模型重新计算。'}`
-                : '两个模型都没额度或都在限流。这次没有代替你走棋，也没有编造回答；请检查 Groq 账号额度，恢复后点「重试 AI」或重新提问。'}
+                ? `${MODEL_LABELS[notice.from] || notice.from} ${notice.reason === 'empty' ? '这次没有给出结果' : notice.reason === 'busy' ? '服务方这会儿太忙' : '额度用完或暂时限流'}，已自动切换到 ${MODEL_LABELS[notice.to] || notice.to}。${notice.context === 'chat' ? '刚才的问题已用新模型重新回答。' : '刚才那步已用新模型重新计算。'}`
+                : '两个模型都没额度、在限流或服务方太忙。这次没有代替你走棋，也没有编造回答；限流一般等一分钟就好，之后点「重试 AI」或重新提问。'}
             </p>
             <button type="button" onClick={() => setNotice(null)}>确定</button>
           </div>

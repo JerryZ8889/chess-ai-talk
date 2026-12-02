@@ -41,8 +41,12 @@ export default function ChatPanel({
   sending,
   mode,
   model,
+  modelLabels,
   availableModels,
-  onModelChange
+  onModelChange,
+  difficulty,
+  onDifficultyChange,
+  difficultyLocked
 }) {
   const [text, setText] = useState('')
   const narrow = useNarrowScreen()
@@ -124,13 +128,20 @@ export default function ChatPanel({
               >
                 {availableModels.map((id) => (
                   <option key={id} value={id} title={id}>
-                    {id === 'openai/gpt-oss-120b'
-                      ? 'GPT-OSS 120B'
-                      : id === 'qwen/qwen3.8-27b'
-                        ? 'Qwen 3.8 27B'
-                        : id}
+                    {modelLabels[id] || id}
                   </option>
                 ))}
+              </select>
+            </label>
+            <label className="model-switch" title="「中」我走棋前想得更久，下得更好，每步也等得久一些；只管走棋，不影响聊天">
+              <span>难度</span>
+              <select
+                value={difficulty}
+                onChange={(event) => onDifficultyChange(event.target.value)}
+                disabled={difficultyLocked}
+              >
+                <option value="easy">初</option>
+                <option value="medium">中</option>
               </select>
             </label>
             {mode === 'mock' && <span className="demo-badge">演示模式</span>}

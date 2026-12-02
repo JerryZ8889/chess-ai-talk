@@ -11,11 +11,29 @@ const app = express()
 const PORT = Number(process.env.PORT || 8787)
 const LLM_BASE_URL = (process.env.LLM_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/$/, '')
 const LLM_API_KEY = process.env.LLM_API_KEY || ''
-const ALLOWED_MODELS = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b']
+const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
+// 两家服务都用同一种调用方式（OpenAI 兼容接口），只是地址和密钥不同。排在前面的是默认，后面的是备用。
+// Gemini 免费层级每天只有 20 次（被拒的请求也算），所以只当备用（2026-12-02 Jerry 定）。
+// Gemini 3 系列官方建议温度保持默认 1，调低容易绕圈，所以不传温度。
+const MODEL_CONFIG = {
+  'openai/gpt-oss-120b': { baseUrl: LLM_BASE_URL, apiKey: LLM_API_KEY, maxTokens: 8000, sendTemperature: true },
+  'gemini-3-flash-preview': {
+    baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
+    apiKey: GEMINI_API_KEY,
+    maxTokens: 30000,
+    sendTemperature: false
+  }
+}
+const ALLOWED_MODELS = Object.keys(MODEL_CONFIG).filter((id) => MODEL_CONFIG[id].apiKey)
 const DEFAULT_MODEL = ALLOWED_MODELS.includes(process.env.LLM_MODEL)
   ? process.env.LLM_MODEL
   : ALLOWED_MODELS[0]
-const MODE = LLM_API_KEY ? 'llm' : 'mock'
+const MODE = ALLOWED_MODELS.length ? 'llm' : 'mock'
+// 走棋难度 = 模型走棋前想多久（思考力度）。只有初、中两档，不用高档：
+// 高档一步要等两分钟、会超过网站后台 60 秒的上限，实测也没下得更好（见 DESIGN.md 分支二）。
+// 对话回答不受难度影响，固定用低档
+const DIFFICULTY_EFFORT = { easy: 'low', medium: 'medium' }
+const DEFAULT_DIFFICULTY = 'medium'
 const SUPABASE_URL = process.env.SUPABASE_URL || ''
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || ''
 const supabase = SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
@@ -319,20 +337,21 @@ function trimRepeatedText(text) {
   return s
 }
 
-async function callLLM(messages, model = DEFAULT_MODEL, temperature = 0.7) {
+async function callLLM(messages, model = DEFAULT_MODEL, temperature = 0.7, effort = 'low') {
   const chosenModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
-  const response = await fetch(`${LLM_BASE_URL}/chat/completions`, {
+  const config = MODEL_CONFIG[chosenModel]
+  const response = await fetch(`${config.baseUrl}/chat/completions`, {
     method: 'POST',
     headers: {
       'Content-Type': 'application/json',
-      Authorization: `Bearer ${LLM_API_KEY}`
+      Authorization: `Bearer ${config.apiKey}`
     },
     body: JSON.stringify({
       model: chosenModel,
       messages,
-      temperature,
-      max_tokens: 8000,
-      reasoning_effort: 'low'
+      ...(config.sendTemperature ? { temperature } : {}),
+      max_tokens: config.maxTokens,
+      reasoning_effort: effort
     })
   })
   const raw = await response.text()
@@ -343,14 +362,18 @@ async function callLLM(messages, model = DEFAULT_MODEL, temperature = 0.7) {
     } catch {
       payload = {}
     }
-    const errorInfo = payload.error || {}
-    const code = String(errorInfo.code || errorInfo.type || '')
+    // Gemini 的错误包在一个数组里：[{ error: {...} }]
+    const errorInfo = (Array.isArray(payload) ? payload[0]?.error : payload.error) || {}
+    const code = String(errorInfo.code || errorInfo.status || errorInfo.type || '')
     const message = String(errorInfo.message || raw.slice(0, 180))
     const quota =
       response.status === 429 ||
-      /rate.?limit|quota|insufficient|billing_hard_limit/i.test(`${code} ${message}`)
+      /rate.?limit|quota|insufficient|billing_hard_limit|resource_exhausted/i.test(`${code} ${message}`)
+    // 服务方一时太忙（Gemini 免费层级高峰期常见「high demand」），换一个模型就好
+    const busy = !quota && (response.status === 503 || /unavailable|overloaded|high demand/i.test(`${code} ${message}`))
     const error = new Error(`${chosenModel} 不可用：${message.slice(0, 160)}`)
     error.quota = quota
+    error.busy = busy
     error.model = chosenModel
     throw error
   }
@@ -377,7 +400,7 @@ async function callLLM(messages, model = DEFAULT_MODEL, temperature = 0.7) {
   return result
 }
 
-async function callWithFallback(messages, preferredModel, temperature = 0.7) {
+async function callWithFallback(messages, preferredModel, temperature = 0.7, effort = 'low') {
   const first = ALLOWED_MODELS.includes(preferredModel) ? preferredModel : DEFAULT_MODEL
   const order = [first, ...ALLOWED_MODELS.filter((id) => id !== first)]
   const errors = []
@@ -385,7 +408,7 @@ async function callWithFallback(messages, preferredModel, temperature = 0.7) {
 
   for (const model of order) {
     try {
-      const result = await callLLM(messages, model, temperature)
+      const result = await callLLM(messages, model, temperature, effort)
       return {
         text: result.text,
         cache: result.cache,
@@ -394,22 +417,22 @@ async function callWithFallback(messages, preferredModel, temperature = 0.7) {
         switchReason: firstReason
       }
     } catch (error) {
-      // 额度/限流、以及空回答都算可切换；其他错误直接抛出
-      if (!error.quota && !error.retryable) throw error
+      // 额度/限流、服务方太忙、空回答都算可切换；其他错误直接抛出
+      if (!error.quota && !error.busy && !error.retryable) throw error
       errors.push(error)
-      if (errors.length === 1) firstReason = error.quota ? 'quota' : 'empty'
+      if (errors.length === 1) firstReason = error.quota ? 'quota' : error.busy ? 'busy' : 'empty'
     }
   }
 
-  // 两个都失败：只有全是额度问题时才弹「额度用完」；否则按普通错误处理
-  if (errors.every((error) => error.quota)) {
-    const exhausted = new Error('两个模型都暂时不可用（额度或限流）')
+  // 都失败：全是额度/限流/太忙时弹「暂时都用不了」；否则按普通错误处理
+  if (errors.every((error) => error.quota || error.busy)) {
+    const exhausted = new Error('模型都暂时用不了（额度、限流或服务方太忙）')
     exhausted.quota = true
     exhausted.bothExhausted = true
     exhausted.detail = errors[0]?.message || ''
     throw exhausted
   }
-  const failed = new Error(errors[0]?.message || '两个模型都没有返回内容')
+  const failed = new Error(errors[0]?.message || '模型没有返回内容')
   failed.retryable = true
   throw failed
 }
@@ -450,8 +473,9 @@ function mockChat({ question }) {
 
 app.post('/api/move', async (req, res) => {
   try {
-    const { fen, legalMoves, history, retryNote, model } = req.body || {}
+    const { fen, legalMoves, history, retryNote, model, difficulty } = req.body || {}
     const usedModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
+    const effort = DIFFICULTY_EFFORT[difficulty] || DIFFICULTY_EFFORT[DEFAULT_DIFFICULTY]
     if (!Array.isArray(legalMoves) || legalMoves.length === 0) {
       return res.status(400).json({ error: '当前没有可选着法，请把合法着法清单传过来' })
     }
@@ -488,7 +512,7 @@ app.post('/api/move', async (req, res) => {
           }
         ]
         try {
-          const completion = await callWithFallback(messages, currentModel)
+          const completion = await callWithFallback(messages, currentModel, 0.7, effort)
           currentModel = completion.model
           if (completion.switchedFrom && !switchNotice) {
             switchNotice = {
