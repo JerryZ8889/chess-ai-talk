@@ -100,7 +100,7 @@ async function callLLM(messages, model = DEFAULT_MODEL) {
       model: chosenModel,
       messages,
       temperature: 0.7,
-      max_tokens: 4000,
+      max_tokens: 8000,
       reasoning_effort: 'low'
     })
   })
