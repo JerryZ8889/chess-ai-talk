@@ -1,6 +1,26 @@
 import { useLayoutEffect, useRef, useState } from 'react'
 import { stepLabel } from '../lib/gameTree.js'
 
+function MessageText({ text }) {
+  const lines = String(text || '').split('\n')
+  return (
+    <>
+      {lines.map((line, lineIndex) => (
+        <span key={lineIndex}>
+          {lineIndex > 0 && <br />}
+          {line.split(/(\*\*[^*]+\*\*)/g).map((part, partIndex) =>
+            part.startsWith('**') && part.endsWith('**') ? (
+              <strong key={partIndex}>{part.slice(2, -2)}</strong>
+            ) : (
+              part
+            )
+          )}
+        </span>
+      ))}
+    </>
+  )
+}
+
 function MoveButton({ node, active, isFocus, withdrawn, onClick }) {
   return (
     <button
@@ -115,7 +135,7 @@ export default function ChatPanel({
         {messages.map((message) => (
           <div key={message.id} className={`message ${message.role}`}>
             <div className="message-role">{message.role === 'user' ? '你' : 'AI'}</div>
-            <div className="message-bubble">{message.text}</div>
+            <div className="message-bubble"><MessageText text={message.text} /></div>
             {message.source === 'mock' && message.role === 'ai' && (
               <div className="message-source">演示回答</div>
             )}
