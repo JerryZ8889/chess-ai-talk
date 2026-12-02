@@ -1,0 +1,326 @@
+import 'dotenv/config'
+import express from 'express'
+import fs from 'node:fs'
+import path from 'node:path'
+import { fileURLToPath } from 'node:url'
+
+const app = express()
+const PORT = Number(process.env.PORT || 8787)
+const LLM_BASE_URL = (process.env.LLM_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/$/, '')
+const LLM_API_KEY = process.env.LLM_API_KEY || ''
+const ALLOWED_MODELS = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b']
+const DEFAULT_MODEL = ALLOWED_MODELS.includes(process.env.LLM_MODEL)
+  ? process.env.LLM_MODEL
+  : ALLOWED_MODELS[0]
+const MODE = LLM_API_KEY ? 'llm' : 'mock'
+
+app.use(express.json({ limit: '2mb' }))
+
+app.get('/api/health', (_req, res) => {
+  res.json({
+    ok: true,
+    mode: MODE,
+    model: MODE === 'llm' ? DEFAULT_MODEL : null,
+    models: ALLOWED_MODELS
+  })
+})
+
+function extractJson(text) {
+  const cleaned = String(text || '')
+    .replace(/^```(?:json)?\s*/i, '')
+    .replace(/\s*```$/, '')
+    .trim()
+  const start = cleaned.indexOf('{')
+  const end = cleaned.lastIndexOf('}')
+  if (start < 0 || end <= start) throw new Error('模型没有返回规定格式')
+  return JSON.parse(cleaned.slice(start, end + 1))
+}
+
+async function callLLM(messages, model = DEFAULT_MODEL) {
+  const chosenModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
+  const response = await fetch(`${LLM_BASE_URL}/chat/completions`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${LLM_API_KEY}`
+    },
+    body: JSON.stringify({
+      model: chosenModel,
+      messages,
+      temperature: 0.7,
+      max_tokens: 4000
+    })
+  })
+  const raw = await response.text()
+  if (!response.ok) {
+    let payload = {}
+    try {
+      payload = JSON.parse(raw)
+    } catch {
+      payload = {}
+    }
+    const errorInfo = payload.error || {}
+    const code = String(errorInfo.code || errorInfo.type || '')
+    const message = String(errorInfo.message || raw.slice(0, 180))
+    const quota =
+      response.status === 429 ||
+      /rate.?limit|quota|insufficient|billing_hard_limit/i.test(`${code} ${message}`)
+    const error = new Error(`${chosenModel} 不可用：${message.slice(0, 160)}`)
+    error.quota = quota
+    error.model = chosenModel
+    throw error
+  }
+  let data
+  try {
+    data = JSON.parse(raw)
+  } catch {
+    throw new Error('模型服务返回的内容无法解析')
+  }
+  const content = data?.choices?.[0]?.message?.content
+  if (!content) throw new Error('模型没有返回内容')
+  return String(content)
+}
+
+async function callWithFallback(messages, preferredModel) {
+  const first = ALLOWED_MODELS.includes(preferredModel) ? preferredModel : DEFAULT_MODEL
+  const order = [first, ...ALLOWED_MODELS.filter((id) => id !== first)]
+  let quotaError = null
+
+  for (const model of order) {
+    try {
+      const text = await callLLM(messages, model)
+      return {
+        text,
+        model,
+        switchedFrom: model === first ? null : first
+      }
+    } catch (error) {
+      if (!error.quota) throw error
+      quotaError = error
+    }
+  }
+
+  const exhausted = new Error('两个模型都暂时不可用（额度或限流）')
+  exhausted.quota = true
+  exhausted.bothExhausted = true
+  exhausted.detail = quotaError?.message || ''
+  throw exhausted
+}
+
+function mockMove(legalMoves) {
+  const scored = legalMoves.map((move) => {
+    let score = 0
+    const flags = String(move.flags || '')
+    if (flags.includes('c') || flags.includes('e')) score += 6
+    if (flags.includes('p')) score += 8
+    const san = String(move.san || '')
+    if (san.includes('#')) score += 100
+    else if (san.includes('+')) score += 4
+    const to = String(move.to || '')
+    if (to.length >= 2) {
+      const file = to.charCodeAt(0) - 97
+      const rank = Number(to[1]) - 1
+      score += 3 - (Math.abs(file - 3.5) + Math.abs(rank - 3.5)) * 0.5
+    }
+    return { move, score }
+  })
+  scored.sort((a, b) => b.score - a.score)
+  const chosen = scored[0]?.move || legalMoves[0]
+  return {
+    move: chosen.uci,
+    note: `我走 ${chosen.san}，先把子力往中心放，同时不把王前的掩护拆开。`,
+    source: 'mock'
+  }
+}
+
+function mockChat({ question, focusStep }) {
+  const q = String(question || '').trim()
+  if (/下一步|怎么走|建议|走什么|该走/.test(q)) {
+    return '现在轮到你走。可以先看三件事：王安不安全、有没有子被牵制、中心格能不能争一下。想让我细看某一手，就点右边棋步记录里的那一步再问。'
+  }
+  if (focusStep) {
+    const side = focusStep.color === 'w' ? '白方' : '黑方'
+    const status = focusStep.status === 'withdrawn'
+      ? '（这步后来被悔棋撤掉了，属于已撤回的变化）'
+      : ''
+    const reason = focusStep.privateNote || '当时主要是保持局面平衡，不急着把弱点暴露出来。'
+    return `第 ${focusStep.moveNumber} 回合${side}走 ${focusStep.san}${status}。我当时考虑的是：${reason} 如果你问的是另一回合，点一下棋步记录里那一步再问就行。`
+  }
+  return '还没有可以讨论的具体着法。你先走一步，或者点棋步记录里的某一步再问我。'
+}
+
+app.post('/api/move', async (req, res) => {
+  try {
+    const { fen, legalMoves, history, retryNote, model } = req.body || {}
+    const usedModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
+    if (!Array.isArray(legalMoves) || legalMoves.length === 0) {
+      return res.status(400).json({ error: '当前没有可选着法，请把合法着法清单传过来' })
+    }
+
+    const legalMap = new Map()
+    for (const move of legalMoves) {
+      if (move.uci) legalMap.set(String(move.uci).toLowerCase(), move)
+      if (move.san) legalMap.set(String(move.san).toLowerCase(), move)
+    }
+
+    let result = null
+    let attempts = 0
+    let lastError = ''
+    let currentModel = usedModel
+    let switchNotice = null
+    let quotaNotice = null
+
+    if (MODE === 'llm') {
+      while (attempts < 2) {
+        attempts += 1
+        const side = legalMoves[0]?.color === 'w' ? '白方' : '黑方'
+        const moveList = legalMoves
+          .map((m) => `- ${m.uci}（${m.san}）`)
+          .join('\n')
+        const recent = Array.isArray(history) ? history.slice(-8).join(' ') : '（开局）'
+        const messages = [
+          {
+            role: 'system',
+            content: '你是国际象棋对弈者。你只能从用户给出的合法着法清单里选一步。只输出一个 JSON 对象，格式为 {"move":"UCI着法","note":"中文私有理由，不超过50字"}，不要输出其他文字。'
+          },
+          {
+            role: 'user',
+            content: `当前局面 FEN：${fen}\n轮到 ${side} 走。\n最近着法：${recent}\n\n合法着法清单：\n${moveList}\n\n${retryNote ? `上一次你选的着法有问题：${retryNote}。请重新选。\n` : ''}请选一步，并写一句用户暂时看不到的私有理由。`
+          }
+        ]
+        try {
+          const completion = await callWithFallback(messages, currentModel)
+          currentModel = completion.model
+          if (completion.switchedFrom && !switchNotice) {
+            switchNotice = {
+              from: completion.switchedFrom,
+              to: completion.model,
+              reason: 'quota'
+            }
+          }
+          const parsed = extractJson(completion.text)
+          const candidate = String(parsed.move || parsed.uci || parsed.san || '').trim()
+          const chosen = legalMap.get(candidate.toLowerCase())
+          if (!chosen) {
+            lastError = `${candidate || '空着法'} 不在合法清单里`
+            continue
+          }
+          result = {
+            move: chosen.uci,
+            note: String(parsed.note || '').slice(0, 120) || '这步是我从当前可选着法里挑的。',
+            source: 'llm',
+            attempts
+          }
+          break
+        } catch (error) {
+          if (error.quota) {
+            quotaNotice = { bothExhausted: true, detail: error.message }
+            lastError = error.message
+            break
+          }
+          lastError = error instanceof Error ? error.message : '模型调用失败'
+        }
+      }
+    }
+
+    if (!result) {
+      result = mockMove(legalMoves)
+      result.attempts = attempts
+      if (MODE === 'llm') {
+        result.source = 'fallback'
+        result.fallbackReason = lastError || '模型未给出合法着法'
+        result.note = `${result.note}（模型这次没给出合法着法，程序按规则兜底）`
+      }
+    }
+
+    res.json({
+      ...result,
+      model: currentModel,
+      switchNotice,
+      quotaNotice
+    })
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : '走子服务出错' })
+  }
+})
+
+app.post('/api/chat', async (req, res) => {
+  try {
+    const { question, focusStep, currentFen, activeLine, withdrawn, history, model } = req.body || {}
+    const usedModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
+    const cleanQuestion = String(question || '').trim()
+    if (!cleanQuestion) return res.status(400).json({ error: '问题不能为空' })
+
+    if (MODE !== 'llm') {
+      return res.json({
+        answer: mockChat({ question: cleanQuestion, focusStep }),
+        source: 'mock',
+        model: usedModel
+      })
+    }
+
+    const sideLabel = (color) => (color === 'w' ? '白方' : '黑方')
+    const focusText = focusStep
+      ? `用户正在讨论：第 ${focusStep.moveNumber} 回合${sideLabel(focusStep.color)} ${focusStep.san}。走前局面：${focusStep.fenBefore}。走后局面：${focusStep.fenAfter}。我当时写下的私有理由：${focusStep.privateNote || '（无）'}。这步的状态：${focusStep.status === 'withdrawn' ? '已撤回的变化' : '当前主线'}。围绕这步已有的问答：${JSON.stringify(focusStep.qa || [])}`
+      : '用户没有点选具体某一步，默认讨论当前最新局面。'
+
+    const activeText = Array.isArray(activeLine) ? activeLine.join(' ') : '（开局）'
+    const withdrawnText = Array.isArray(withdrawn) && withdrawn.length
+      ? withdrawn.join('；')
+      : '（无）'
+    const historyText = Array.isArray(history)
+      ? history.slice(-8).map((m) => `${m.role === 'user' ? '用户' : 'AI'}：${m.text}`).join('\n')
+      : '（无）'
+
+    const messages = [
+      {
+        role: 'system',
+        content: '你是国际象棋陪练。只有用户主动提问时才回答，不要主动开口。回答用中文、简洁、引用具体棋步。如果用户问「下一步走什么好」，只给建议，不替用户落子。如果用户问的是已撤回的变化，要明确说那步已经不在当前主线。'
+      },
+      {
+        role: 'user',
+        content: `当前局面 FEN：${currentFen || ''}\n当前主线着法：${activeText}\n已撤回的变化：${withdrawnText}\n\n${focusText}\n\n最近对话：\n${historyText}\n\n用户这次的问题：${cleanQuestion}`
+      }
+    ]
+
+    try {
+      const completion = await callWithFallback(messages, usedModel)
+      res.json({
+        answer: completion.text.trim(),
+        source: 'llm',
+        model: completion.model,
+        switchNotice: completion.switchedFrom
+          ? { from: completion.switchedFrom, to: completion.model, reason: 'quota' }
+          : null
+      })
+    } catch (error) {
+      const message = error instanceof Error ? error.message : '模型调用失败'
+      res.json({
+        answer: error.quota
+          ? `两个模型都暂时不可用：${message}。你可以稍后再问。`
+          : `模型调用失败：${message}。演示回答：${mockChat({ question: cleanQuestion, focusStep })}`,
+        source: 'error',
+        model: usedModel,
+        quotaNotice: error.quota
+          ? { bothExhausted: true, detail: message }
+          : null
+      })
+    }
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : '对话服务出错' })
+  }
+})
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url))
+const distDir = path.resolve(__dirname, '../dist')
+if (process.env.VERCEL !== '1' && fs.existsSync(distDir)) {
+  app.use(express.static(distDir))
+  app.use((req, res, next) => {
+    if (req.method === 'GET' && !req.path.startsWith('/api')) {
+      return res.sendFile(path.join(distDir, 'index.html'))
+    }
+    next()
+  })
+}
+
+export default app
