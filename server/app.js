@@ -201,6 +201,112 @@ function describeMainLine(steps, sanLine) {
   return out
 }
 
+// ---------- 局面事实：程序按规则算好交给模型，模型不用自己在脑子里摆棋盘 ----------
+// 背景（2026-12-02）：用户问「你刚才怎么没用王吃掉我的车」，那步王其实吃不了（车被 h1 的车保护），
+// 模型却先说「够不着」，被追问后又顺着说「本来能吃、怕不安全」。模型不擅长从局面编码里推算谁保护谁，
+// 所以把「当时能走哪些着法」「哪些子能吃、哪些吃不了、为什么」算出来直接给它。
+
+const FACT_WINDOW = 4 // 最近几步（半回合）附上局面事实：两个回合，够答「刚才」类问题，又不让内容太长
+
+function sideCn(color) {
+  return color === 'w' ? '白方（你）' : '黑方（我）'
+}
+
+// 局面里每个子在哪，按王后车象马兵的顺序列出来
+function piecesCn(chess) {
+  const order = ['k', 'q', 'r', 'b', 'n', 'p']
+  const bySide = { w: {}, b: {} }
+  for (const row of chess.board()) {
+    for (const cell of row) {
+      if (!cell) continue
+      ;(bySide[cell.color][cell.type] ||= []).push(cell.square)
+    }
+  }
+  const one = (color) =>
+    order
+      .filter((type) => bySide[color][type])
+      .map((type) => `${PIECE_CN[type]} ${bySide[color][type].join('、')}`)
+      .join('，')
+  return `白方：${one('w')}；黑方：${one('b')}`
+}
+
+function moveCn(move) {
+  if (move.flags.includes('k')) return '王车短易位'
+  if (move.flags.includes('q')) return '王车长易位'
+  const piece = PIECE_CN[move.piece] || '兵'
+  const captured = move.captured ? `，吃掉${PIECE_CN[move.captured] || '棋子'}` : ''
+  const promotion = move.promotion ? `，升变为${PIECE_CN[move.promotion] || '后'}` : ''
+  return `${piece}从 ${move.from} 走到 ${move.to}${captured}${promotion}`
+}
+
+// 轮到走的一方：对方哪些子能吃；打得到却吃不了的，按规则说清原因
+function captureFacts(chess) {
+  const mover = chess.turn()
+  const enemy = mover === 'w' ? 'b' : 'w'
+  const legal = chess.moves({ verbose: true })
+  const lines = []
+  for (const row of chess.board()) {
+    for (const cell of row) {
+      if (!cell || cell.color !== enemy) continue
+      const target = `${cell.square} 的${PIECE_CN[cell.type]}`
+      for (const from of chess.attackers(cell.square, mover)) {
+        const attacker = chess.get(from)
+        const name = `${from} 的${PIECE_CN[attacker.type]}`
+        if (legal.some((m) => m.from === from && m.to === cell.square)) {
+          lines.push(`能吃：${name}可以吃掉 ${target}`)
+        } else if (attacker.type === 'k') {
+          const guards = chess.attackers(cell.square, enemy)
+            .map((sq) => `${sq} 的${PIECE_CN[chess.get(sq).type]}`)
+            .join('、')
+          lines.push(`吃不了：${name}挨着 ${target}，但它被 ${guards} 保护，王不能走进被攻击的格子`)
+        } else {
+          lines.push(`吃不了：${name}打得到 ${target}，但吃了会让自己的王被将军（这个子被牵制，或这步解不了正在受到的将军）`)
+        }
+      }
+    }
+  }
+  return lines.length ? lines.join('；') : '没有能打到的对方棋子'
+}
+
+function positionFacts(chess, { withLegalMoves }) {
+  const mover = chess.turn()
+  const parts = [`子的位置：${piecesCn(chess)}`, `轮到${sideCn(mover)}走${chess.inCheck() ? '，正被将军' : ''}`]
+  if (withLegalMoves) {
+    parts.push(`${sideCn(mover)}能走的全部着法：${chess.moves({ verbose: true }).map(moveCn).join('；') || '无'}`)
+  }
+  parts.push(`吃子情况：${captureFacts(chess)}`)
+  return parts.join('\n')
+}
+
+// 最近几步「走之前」的局面事实 + 现在的局面事实。
+// 黑方（AI）的步附上当时能走的全部着法，用来回答「我为什么没走某步」；白方的步只给吃子情况，免得太长。
+// 现在轮到谁走都附全部着法，用来回答「下一步走什么好」。
+function describeRecentFacts(steps) {
+  const chess = new Chess()
+  const before = []
+  for (const step of Array.isArray(steps) ? steps : []) {
+    const fen = chess.fen()
+    try {
+      const move = chess.move(String(step?.san || ''))
+      if (!move) break
+      before.push({ fen, move, ply: before.length + 1 })
+    } catch {
+      break
+    }
+  }
+  // 「现在」放最前，往前的步按从近到远排，并标明「最近一步」：
+  // 实测模型被问「刚才为什么没吃」时，容易拿走完之后的位置来答，所以把「走之前」写得醒目
+  const out = [`【现在（最近一步走完之后）】\n${positionFacts(chess, { withLegalMoves: true })}`]
+  before.slice(-FACT_WINDOW).reverse().forEach(({ fen, move, ply }, index) => {
+    const label = index === 0 ? '最近一步' : `倒数第 ${index + 1} 步`
+    out.push(
+      `【${label}：第 ${Math.ceil(ply / 2)} 回合${sideCn(move.color)}，走之前的局面】实际走的是：${moveCn(move)}\n` +
+        positionFacts(new Chess(fen), { withLegalMoves: move.color === 'b' })
+    )
+  })
+  return out.join('\n\n')
+}
+
 // 模型偶发陷入同一短语的循环，截断尾部重复
 function trimRepeatedText(text) {
   let s = String(text || '').trim()
@@ -468,7 +574,7 @@ app.post('/api/move', async (req, res) => {
 
 app.post('/api/chat', async (req, res) => {
   try {
-    const { question, currentFen, activeLine, steps, withdrawnSteps, history, model } = req.body || {}
+    const { question, activeLine, steps, withdrawnSteps, history, model } = req.body || {}
     const usedModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
     const cleanQuestion = String(question || '').trim()
     if (!cleanQuestion) return res.status(400).json({ error: '问题不能为空' })
@@ -501,14 +607,18 @@ app.post('/api/chat', async (req, res) => {
     // 缓存优化：不变的规则和棋局记录放前面，每次都会变的提问放最后。
     // 同一个局面下连续讨论时，前面的部分前缀完全一致，可命中服务商的提示缓存。
     const rules =
-      '你是一名国际象棋棋手，这一局你执黑，用户执白；你们正在一边下棋一边聊天。必须用第一人称「我」说话：讲你当时为什么这么走、接下来打算怎么走，也可以说说用户那步棋给你什么感觉、你准备怎么应对。不要像解说员、教练或第三方那样客观分析棋面，不要说「黑方认为」「白方这步的意图是」这类旁观口吻。说到自己的棋用「我当时……」，说到用户的棋用「你刚才那步……」。只有用户主动提问时才回答，不要主动开口。\n\n最重要的规则：回答里提到的每一着，必须能在后面的「着法记录」里找到完全对应的描述。记录里没有的着法一律不要说，更不要编造。之前对话里出现过的着法描述也不能当依据——只有「着法记录」里的才算数。先根据用户的问题在着法记录里定位他问的是哪一步或哪几步，再作答；如果问题里的描述和记录对不上，就直说「记录里不是这样」，按记录说清楚实际情况。不要猜棋子走到了哪一格。用户的问题可能横跨好几步，要把相关的几步串起来回答。用户说「刚才」「刚」「刚为什么」时，几乎总是指着法记录末尾那几步里的事；如果记录里有多件事都符合用户描述，必须选离末尾最近的那件，不要翻出十几步以前的旧事来答。只有用户明确说出回合数，或明确说「前面那次」「第一次」时，才回头找更早的着法。\n\n回答用中文，不要重复同一句话或同一个短语。描述任何一步时禁止使用 Nxd2、Bxd2、Qxd2、Nxf4 这类国际棋谱缩写，也禁止 O-O 这类符号，一律写成中文口语：「马走到 d2，吃掉小兵」——先说棋子的中文名（王、后、车、象、马、兵），再说走到哪个格子（保留 a-h 与 1-8 的坐标），如果这步吃了子，要说清楚吃掉的是什么棋子；没吃子就不提。禁止使用 queen、king、rook、bishop、knight、pawn 等英文棋子名。不要写「那格的棋子」这种含糊说法。不要用 Markdown 加粗标记（**）。如果用户问「下一步走什么好」，只给建议，不替用户落子。如果用户问的是已撤回的变化，要明确说那步已经不在当前主线。'
+      '你是一名国际象棋棋手，这一局你执黑，用户执白；你们正在一边下棋一边聊天。必须用第一人称「我」说话：讲你当时为什么这么走、接下来打算怎么走，也可以说说用户那步棋给你什么感觉、你准备怎么应对。不要像解说员、教练或第三方那样客观分析棋面，不要说「黑方认为」「白方这步的意图是」这类旁观口吻。说到自己的棋用「我当时……」，说到用户的棋用「你刚才那步……」。只有用户主动提问时才回答，不要主动开口。\n\n最重要的规则：回答里提到的每一着，必须能在后面的「着法记录」里找到完全对应的描述。记录里没有的着法一律不要说，更不要编造。之前对话里出现过的着法描述也不能当依据——只有「着法记录」里的才算数。先根据用户的问题在着法记录里定位他问的是哪一步或哪几步，再作答；如果问题里的描述和记录对不上，就直说「记录里不是这样」，按记录说清楚实际情况。不要猜棋子走到了哪一格。用户的问题可能横跨好几步，要把相关的几步串起来回答。用户说「刚才」「刚」「刚为什么」时，几乎总是指着法记录末尾那几步里的事；如果记录里有多件事都符合用户描述，必须选离末尾最近的那件，不要翻出十几步以前的旧事来答。只有用户明确说出回合数，或明确说「前面那次」「第一次」时，才回头找更早的着法。\n\n回答用中文，不要重复同一句话或同一个短语。描述任何一步时禁止使用 Nxd2、Bxd2、Qxd2、Nxf4 这类国际棋谱缩写，也禁止 O-O 这类符号，一律写成中文口语：「马走到 d2，吃掉小兵」——先说棋子的中文名（王、后、车、象、马、兵），再说走到哪个格子（保留 a-h 与 1-8 的坐标），如果这步吃了子，要说清楚吃掉的是什么棋子；没吃子就不提。禁止使用 queen、king、rook、bishop、knight、pawn 等英文棋子名。不要写「那格的棋子」这种含糊说法。不要用 Markdown 加粗标记（**）。如果用户问「下一步走什么好」，只给建议，不替用户落子。如果用户问的是已撤回的变化，要明确说那步已经不在当前主线。\n\n「局面事实」是程序按国际象棋规则算出来的，完全可靠，比你自己推算的准。用户问「为什么没走某步」「为什么没吃某个子」「能不能走某步」时，必须以局面事实为准：先看当时「能走的全部着法」里有没有这一步；没有，就是规则上不能走，要用「吃子情况」里写的原因直接说清楚（比如那个子被谁保护、吃了会被将军），不要编别的理由，也不要因为用户这么说就承认本来能走。用户说的和局面事实对不上时，要客气地指出来。用户问「你刚才/刚刚为什么没……」，问的是你做那一步决定的时候：要看那一步「走之前的局面」里的子的位置、能走的全部着法和吃子情况，不能拿「现在」的局面来答——走完之后棋子的位置已经变了。不要自己去算两个格子隔几格、在哪个方向、挨不挨着：哪个子挨着哪个子、谁保护谁、能不能吃，只照局面事实里写的说。'
 
+    // 着法记录只会在末尾追加，放在前面；局面事实每走一步都变，放在它后面；提问放最后。
+    // 这样同一局里前缀尽量不变，能多命中服务商的提示缓存。
     const gameRecord =
-      `当前局面 FEN：${currentFen || ''}\n\n着法记录（按时间顺序，这是唯一事实依据）：\n${lineText || '（开局，还没有走子）'}\n\n已撤回的变化：\n${withdrawnText}`
+      `着法记录（按时间顺序，这是唯一事实依据）：\n${lineText || '（开局，还没有走子）'}\n\n已撤回的变化：\n${withdrawnText}`
+    const factsText = `局面事实（程序按规则算出，最近 ${FACT_WINDOW} 步走之前和现在）：\n\n${describeRecentFacts(steps)}`
 
     const messages = [
       { role: 'system', content: rules },
       { role: 'user', content: gameRecord },
+      { role: 'user', content: factsText },
       { role: 'user', content: `用户之前问过：\n${historyText}\n\n用户这次的问题：${cleanQuestion}` }
     ]
 
@@ -553,3 +663,6 @@ if (process.env.VERCEL !== '1' && fs.existsSync(distDir)) {
 }
 
 export default app
+
+// 单独导出给核对用：拿真实棋局跑一遍，看算出来的局面事实对不对
+export { describeRecentFacts }
