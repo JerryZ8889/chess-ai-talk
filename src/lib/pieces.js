@@ -1,4 +1,4 @@
-// 棋子图：自绘的一套，原稿在 设计稿/棋子/（样式说明见 design/界面样式.md）
+// 棋子图：自绘的一套，原稿在 设计稿/棋子/（见 DESIGN.md 分支九）
 // 键名和 react-chessboard 一致：w/b + K Q R B N P
 import wK from '../assets/pieces/wk.svg'
 import wQ from '../assets/pieces/wq.svg'

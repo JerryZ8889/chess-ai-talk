@@ -1,7 +1,7 @@
 import { Chessboard } from 'react-chessboard'
 import { PIECE_IMAGES } from '../lib/pieces.js'
 
-// 颜色见 design/界面样式.md
+// 颜色见 DESIGN.md 分支九
 const LIGHT_SQUARE = '#EEF6FD'
 const DARK_SQUARE = '#9CC8EE'
 const LAST_MOVE_LIGHT = '#FBEFA6'
