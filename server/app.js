@@ -14,23 +14,44 @@ const LLM_API_KEY = process.env.LLM_API_KEY || ''
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
 const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY || ''
 const NVIDIA_BASE_URL = 'https://integrate.api.nvidia.com/v1'
+// 阿里云百炼：地址是 Jerry 账号业务空间的专属域名（控制台 API Key 页「按量付费 Base URL」）
+const BAILIAN_API_KEY = process.env.BAILIAN_API_KEY || ''
+const BAILIAN_BASE_URL = (process.env.BAILIAN_BASE_URL || '').replace(/\/$/, '')
+// 试用模型等 240 秒没结果就算超时（Jerry 定），网页随即换下一个模型接手
+// （环境变量 TRIAL_TIMEOUT_MS 只用于本地测试「等太久就换模型」，线上不设）
+const TRIAL_TIMEOUT_MS = Number(process.env.TRIAL_TIMEOUT_MS) || 240_000
 // 各家服务都用同一种调用方式（OpenAI 兼容接口），只是地址和密钥不同。
 // 顺序就是界面下拉框的顺序：第一个是默认。
 // Gemini 免费层级每天只有 20 次（被拒的请求也算），所以放最后（2026-12-02 Jerry 定）。
 // Gemini 3 系列官方建议温度保持默认 1，调低容易绕圈，所以不传温度。
-// NVIDIA 三个模型是试用（免费接口条款只允许测试和评估）：只有「中」档，开思考才下得像样；
-// 免费接口开思考时常排队，一步可能一两分钟甚至更久，所以单独限时，超时后由网页换 GPT-OSS 接手这一步。
+// mediumOnly：只有「中」档（界面上「初」灰掉），不管传来什么都按「中」。
+// trial：NVIDIA 三个试用模型（免费接口条款只允许测试和评估），开思考时常排队，一步可能一两分钟甚至更久；
+//   别的模型没成时，网页不找它们接手。
+// timeoutMs：单次最多等多久，没写就是 120 秒。
 // effortBody：把难度对应的思考力度换成各家认的参数（GLM、MiniMax 认 reasoning_effort；Nemotron 只认开/关思考）
 const reasoningEffort = (effort) => ({ reasoning_effort: effort })
 const MODEL_CONFIG = {
+  // 首选（2026-12-03 Jerry 定）：用百炼送的 100 万免费额度（2026-12-13 到期，已开「用完即停」）。
+  // 百炼上它默认开思考，思考力度只有 low / high / max；「中」用 high——排行榜约 1400 分测的就是默认开思考。
+  // 实测 4 个局面：high 一步 5–34 秒，偶尔近 2 分钟；不传温度（默认 1.0）
+  'deepseek-v4.1-flash': {
+    baseUrl: BAILIAN_BASE_URL,
+    apiKey: BAILIAN_BASE_URL ? BAILIAN_API_KEY : '',
+    maxTokens: 30000,
+    mediumOnly: true,
+    timeoutMs: 240_000,
+    effortBody: () => ({ enable_thinking: true, reasoning_effort: 'high' })
+  },
   'openai/gpt-oss-120b': { baseUrl: LLM_BASE_URL, apiKey: LLM_API_KEY, maxTokens: 8000, sendTemperature: true, effortBody: reasoningEffort },
-  'z-ai/glm-5.3-flash': { baseUrl: NVIDIA_BASE_URL, apiKey: NVIDIA_API_KEY, maxTokens: 16000, trial: true, effortBody: reasoningEffort },
-  'minimaxai/minimax-m3.1-flash': { baseUrl: NVIDIA_BASE_URL, apiKey: NVIDIA_API_KEY, maxTokens: 16000, trial: true, effortBody: reasoningEffort },
+  'z-ai/glm-5.3-flash': { baseUrl: NVIDIA_BASE_URL, apiKey: NVIDIA_API_KEY, maxTokens: 16000, trial: true, mediumOnly: true, timeoutMs: TRIAL_TIMEOUT_MS, effortBody: reasoningEffort },
+  'minimaxai/minimax-m3.1-flash': { baseUrl: NVIDIA_BASE_URL, apiKey: NVIDIA_API_KEY, maxTokens: 16000, trial: true, mediumOnly: true, timeoutMs: TRIAL_TIMEOUT_MS, effortBody: reasoningEffort },
   'nvidia/nemotron-3-ultra-550b-a55b': {
     baseUrl: NVIDIA_BASE_URL,
     apiKey: NVIDIA_API_KEY,
     maxTokens: 16000,
     trial: true,
+    mediumOnly: true,
+    timeoutMs: TRIAL_TIMEOUT_MS,
     // 传 reasoning_effort 反而容易想得极久，只开思考、长度交给模型自己定
     effortBody: () => ({ chat_template_kwargs: { enable_thinking: true } })
   },
@@ -45,9 +66,6 @@ const MODEL_CONFIG = {
 // 所以我们自己先在 290 秒收尾，留几秒把结果送回网页。
 // 每次请求只用一个模型；换模型由网页再发一次新请求，所以每个模型都有完整的时间
 const REQUEST_BUDGET_MS = 290_000
-// 试用模型等 240 秒没结果就算超时（Jerry 定），网页随即换 GPT-OSS
-// （环境变量 TRIAL_TIMEOUT_MS 只用于本地测试「等太久就换模型」，线上不设）
-const TRIAL_TIMEOUT_MS = Number(process.env.TRIAL_TIMEOUT_MS) || 240_000
 const NORMAL_TIMEOUT_MS = 120_000
 const ALLOWED_MODELS = Object.keys(MODEL_CONFIG).filter((id) => MODEL_CONFIG[id].apiKey)
 const DEFAULT_MODEL = ALLOWED_MODELS.includes(process.env.LLM_MODEL)
@@ -56,11 +74,11 @@ const DEFAULT_MODEL = ALLOWED_MODELS.includes(process.env.LLM_MODEL)
 const MODE = ALLOWED_MODELS.length ? 'llm' : 'mock'
 // 难度 = 模型想多久（思考力度）。只有初、中两档，不用高档（见 DESIGN.md 分支二）。
 // 走棋和对话回答都用同一个模型、同一个档位（2026-12-02 Jerry 定）。
-// 试用模型只有「中」：选了它们，不管传来什么都按「中」
+// 只有「中」的模型：选了它们，不管传来什么都按「中」
 const DIFFICULTY_EFFORT = { easy: 'low', medium: 'medium' }
 const DEFAULT_DIFFICULTY = 'medium'
 function effortFor(model, difficulty) {
-  if (MODEL_CONFIG[model]?.trial) return DIFFICULTY_EFFORT.medium
+  if (MODEL_CONFIG[model]?.mediumOnly) return DIFFICULTY_EFFORT.medium
   return DIFFICULTY_EFFORT[difficulty] || DIFFICULTY_EFFORT[DEFAULT_DIFFICULTY]
 }
 const SUPABASE_URL = process.env.SUPABASE_URL || ''
@@ -80,7 +98,9 @@ app.get('/api/health', (_req, res) => {
     model: MODE === 'llm' ? DEFAULT_MODEL : null,
     models: ALLOWED_MODELS,
     // 只有「中」档的模型（界面上把「初」灰掉）
-    mediumOnly: ALLOWED_MODELS.filter((id) => MODEL_CONFIG[id].trial),
+    mediumOnly: ALLOWED_MODELS.filter((id) => MODEL_CONFIG[id].mediumOnly),
+    // 试用模型（别的模型没成时，网页不找它们接手）
+    trial: ALLOWED_MODELS.filter((id) => MODEL_CONFIG[id].trial),
     cloud: supabase ? 'ready' : 'offline'
   })
 })
@@ -378,6 +398,8 @@ function modelFailure(model, reason, text) {
 // 把服务方的报错翻译成一句真实的话：是每天的额度、每分钟的限速、太忙，还是别的错误
 function describeHttpError(status, code, message) {
   const all = `${code} ${message}`
+  // 百炼开了「用完即停」：免费额度用完或到期就返回 403 AllocationQuota.FreeTierOnly
+  if (/FreeTierOnly/i.test(all)) return { reason: 'quota', text: '送的免费额度用完或到期了' }
   const isQuota = status === 429 || /rate.?limit|quota|insufficient|billing_hard_limit|resource_exhausted|too many requests/i.test(all)
   if (isQuota) {
     if (/per day|perday|\bTPD\b|\bRPD\b|daily/i.test(all)) {
@@ -402,7 +424,7 @@ async function callLLM(messages, model, temperature, effort, deadline, cancelSig
   const chosenModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
   const config = MODEL_CONFIG[chosenModel]
   // 这次最多等多久：模型自己的时限和整个请求剩下的时间，取短的
-  const waitMs = Math.min(config.trial ? TRIAL_TIMEOUT_MS : NORMAL_TIMEOUT_MS, deadline - Date.now())
+  const waitMs = Math.min(config.timeoutMs || NORMAL_TIMEOUT_MS, deadline - Date.now())
   const slowError = () => modelFailure(chosenModel, 'timeout', `等待超时（${Math.round(waitMs / 1000)} 秒）`)
   if (waitMs < 5000) throw slowError()
   const controller = new AbortController()

@@ -47,7 +47,8 @@ export default function ChatPanel({
   difficulty,
   onDifficultyChange,
   difficultyLocked,
-  mediumOnly
+  mediumOnly,
+  trialModel
 }) {
   const [text, setText] = useState('')
   const narrow = useNarrowScreen()
@@ -136,9 +137,11 @@ export default function ChatPanel({
             </label>
             <label
               className="model-switch"
-              title={mediumOnly
-                ? '这个模型是试用的，只有「中」：想得久，每步常要等一两分钟，最多等 4 分钟，再不出来就换 GPT-OSS 接手'
-                : '「中」我想得更久，下得更好，每步也等得久一些；走棋和回答都按这个档位'}
+              title={trialModel
+                ? '这个模型是试用的，只有「中」：想得久，每步常要等一两分钟，最多等 4 分钟，再不出来就换别的模型接手'
+                : mediumOnly
+                  ? '这个模型只有「中」：先想清楚再走，每步一般几秒到半分钟，偶尔一两分钟'
+                  : '「中」我想得更久，下得更好，每步也等得久一些；走棋和回答都按这个档位'}
             >
               <span>难度</span>
               <select

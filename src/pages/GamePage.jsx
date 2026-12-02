@@ -20,8 +20,9 @@ import {
 // 本机兜底存档按「人 + 对局」分开，两个人在同一台设备上用也不会串
 const localStateKey = (userId, gameId) => `chess-ai-talk-state-v2:${userId}:${gameId}`
 const MODEL_STORAGE_KEY = 'chess-ai-talk-model'
-// 下拉框顺序：GPT-OSS（默认）→ 三个 NVIDIA 试用模型 → Gemini。实际列出哪些由后台按密钥决定
+// 下拉框顺序：DeepSeek（首选）→ GPT-OSS → 三个 NVIDIA 试用模型 → Gemini。实际列出哪些由后台按密钥决定
 const MODEL_OPTIONS = [
+  'deepseek-v4.1-flash',
   'openai/gpt-oss-120b',
   'z-ai/glm-5.3-flash',
   'minimaxai/minimax-m3.1-flash',
@@ -31,9 +32,11 @@ const MODEL_OPTIONS = [
 // 难度：初/中 = 模型想多久；走棋和对话回答都按这个档位
 const DIFFICULTY_STORAGE_KEY = 'chess-ai-talk-difficulty'
 const DIFFICULTY_OPTIONS = ['easy', 'medium']
-// 只有「中」档的模型（NVIDIA 试用模型），后台 /api/health 也会告诉前端
-const MEDIUM_ONLY_DEFAULT = ['z-ai/glm-5.3-flash', 'minimaxai/minimax-m3.1-flash', 'nvidia/nemotron-3-ultra-550b-a55b']
+// 试用模型（NVIDIA）：别的模型没成时不找它们接手；它们和 DeepSeek 都只有「中」。后台 /api/health 也会告诉前端
+const TRIAL_DEFAULT = ['z-ai/glm-5.3-flash', 'minimaxai/minimax-m3.1-flash', 'nvidia/nemotron-3-ultra-550b-a55b']
+const MEDIUM_ONLY_DEFAULT = ['deepseek-v4.1-flash', ...TRIAL_DEFAULT]
 const MODEL_LABELS = {
+  'deepseek-v4.1-flash': 'DeepSeek V4.1 Flash',
   'openai/gpt-oss-120b': 'GPT-OSS 120B',
   'z-ai/glm-5.3-flash': 'GLM 5.3 Flash',
   'minimaxai/minimax-m3.1-flash': 'MiniMax M3.1 Flash',
@@ -96,6 +99,7 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
   })
   const [availableModels, setAvailableModels] = useState(MODEL_OPTIONS)
   const [mediumOnly, setMediumOnly] = useState(MEDIUM_ONLY_DEFAULT)
+  const [trialModels, setTrialModels] = useState(TRIAL_DEFAULT)
   const [difficulty, setDifficulty] = useState(() => {
     const saved = localStorage.getItem(DIFFICULTY_STORAGE_KEY)
     // 以前存过的「难」已取消，回到「中」
@@ -197,6 +201,7 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
           if (!data.models.includes(model)) setModel(data.models[0])
         }
         if (Array.isArray(data.mediumOnly)) setMediumOnly(data.mediumOnly)
+        if (Array.isArray(data.trial)) setTrialModels(data.trial)
       })
       .catch(() => setMode('offline'))
   }, [])
@@ -218,12 +223,12 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
   }
 
   // 让模型走棋或回答。后台每次只用一个模型；这个不成，网页马上弹窗说明原因，再换下一个发一次。
-  // 顺序：先用选的模型，然后 GPT-OSS、Gemini（不找试用模型接手：它们都慢）。
+  // 顺序：先用选的模型，再按下拉框顺序找 DeepSeek、GPT-OSS、Gemini（不找 NVIDIA 试用模型接手：它们都慢）。
   // 下拉框：选的模型是「等待超时」时不换（试用模型偶尔排队，下次还先用它）；
   // 是没额度、太忙、出错等其他原因时，换成接手成功的那个模型。
   // signal：用户悔棋掐掉了这次，就安静地收手——不弹窗、不换模型、不再找下一个。
   async function askModels(kind, buildBody, signal) {
-    const chain = [model, ...availableModels.filter((id) => id !== model && !mediumOnly.includes(id))]
+    const chain = [model, ...availableModels.filter((id) => id !== model && !trialModels.includes(id))]
     let firstReason = null
     for (let i = 0; i < chain.length; i += 1) {
       const current = chain[i]
@@ -564,6 +569,7 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
           onDifficultyChange={setDifficulty}
           difficultyLocked={thinking || sending}
           mediumOnly={modelMediumOnly}
+          trialModel={trialModels.includes(model)}
         />
 
         <MoveRecord activeNodes={activeNodes} withdrawnNodes={withdrawnNodes} />
