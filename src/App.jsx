@@ -12,8 +12,7 @@ import {
   isNodeActive,
   loadState,
   makeNodeId,
-  normalizeState,
-  stepLabel
+  normalizeState
 } from './lib/gameTree.js'
 
 const STORAGE_KEY = 'chess-ai-talk-state-v1'
@@ -502,9 +501,7 @@ export default function App() {
             />
           </div>
           <p className="board-hint">
-            {focusStep
-              ? `当前讨论：${stepLabel(focusStep)}`
-              : '点击棋子看它可以走到哪几个点；也可以直接拖动。'}
+            点击棋子看它可以走到哪几个点；也可以直接拖动。
           </p>
         </section>
 

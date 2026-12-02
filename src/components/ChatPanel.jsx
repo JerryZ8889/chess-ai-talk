@@ -130,20 +130,6 @@ export default function ChatPanel({
         </div>
       </div>
 
-      <div className="context-bar">
-        {focusStep ? (
-          <>
-            <span>正在讨论</span>
-            <strong>{stepLabel(focusStep)}</strong>
-            {focusStep.status === 'withdrawn' && (
-              <span className="withdrawn-tag">已撤回的变化</span>
-            )}
-          </>
-        ) : (
-          <span>还没有选定要讨论的着法</span>
-        )}
-      </div>
-
       <div className="messages" ref={messagesRef}>
         {messages.length === 0 && (
           <div className="empty-message">
@@ -176,7 +162,7 @@ export default function ChatPanel({
           value={text}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="问我刚才那步，或问我下一步怎么走…"
+          placeholder="我想问的，我想讨论的，都可以写出来"
           title="Enter 发送，Shift+Enter 换行"
           disabled={sending}
         />
