@@ -275,21 +275,37 @@ app.post('/api/move', async (req, res) => {
       }
     }
 
+    if (quotaNotice) {
+      return res.json({
+        move: null,
+        source: 'quota',
+        model: currentModel,
+        switchNotice,
+        quotaNotice
+      })
+    }
+
+    if (!result && MODE === 'llm') {
+      return res.json({
+        move: null,
+        source: 'error',
+        model: currentModel,
+        switchNotice,
+        error: lastError || '模型没有给出合法着法',
+        quotaNotice: null
+      })
+    }
+
     if (!result) {
       result = mockMove(legalMoves)
       result.attempts = attempts
-      if (MODE === 'llm') {
-        result.source = 'fallback'
-        result.fallbackReason = lastError || '模型未给出合法着法'
-        result.note = `${result.note}（模型这次没给出合法着法，程序按规则兜底）`
-      }
     }
 
     res.json({
       ...result,
       model: currentModel,
       switchNotice,
-      quotaNotice
+      quotaNotice: null
     })
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : '走子服务出错' })
@@ -348,11 +364,10 @@ app.post('/api/chat', async (req, res) => {
     } catch (error) {
       const message = error instanceof Error ? error.message : '模型调用失败'
       res.json({
-        answer: error.quota
-          ? `两个模型都暂时不可用：${message}。你可以稍后再问。`
-          : `模型调用失败：${message}。演示回答：${mockChat({ question: cleanQuestion, focusStep })}`,
-        source: 'error',
+        answer: '',
+        source: error.quota ? 'quota' : 'error',
         model: usedModel,
+        error: error.quota ? null : message,
         quotaNotice: error.quota
           ? { bothExhausted: true, detail: message }
           : null

@@ -280,20 +280,29 @@ export default function App() {
       }
       if (data.quotaNotice) {
         setNotice({ type: 'quota', ...data.quotaNotice, context: 'move' })
+        setThinking(false)
+        return
+      }
+      if (!data.move) {
+        setError(`AI 没能给出合法着法：${data.error || '请重试'}。棋局先停在这里。`)
+        setThinking(false)
+        return
       }
     } catch (err) {
-      setError(`AI 调用失败：${err.message}。这步已由程序按规则兜底。`)
-      response = {
-        move: legal[0].uci,
-        note: '模型这次没连上，程序按规则先走了一步。',
-        source: 'fallback'
-      }
+      setError(`AI 调用失败：${err.message}。棋局先停在这里，可以点「重试 AI」。`)
+      setThinking(false)
+      return
     }
 
     const chosen =
       legal.find((m) => m.uci === response.move) ||
-      legal.find((m) => m.san === response.move) ||
-      legal[0]
+      legal.find((m) => m.san === response.move)
+
+    if (!chosen) {
+      setError('AI 给出的着法不在合法清单里，棋局先停在这里。')
+      setThinking(false)
+      return
+    }
 
     const result = g.move({
       from: chosen.from,
@@ -435,17 +444,26 @@ export default function App() {
       })
       const data = await response.json()
       if (!response.ok) throw new Error(data.error || '对话服务出错')
-      answer = data.answer
-      source = data.source
       if (data.switchNotice) {
         setModel(data.switchNotice.to)
         setNotice({ type: 'switched', ...data.switchNotice, context: 'chat' })
       }
       if (data.quotaNotice) {
         setNotice({ type: 'quota', ...data.quotaNotice, context: 'chat' })
+        setSending(false)
+        return
       }
+      if (!data.answer) {
+        setError(`AI 没能回答：${data.error || '请重试'}。`)
+        setSending(false)
+        return
+      }
+      answer = data.answer
+      source = data.source
     } catch (err) {
-      answer = `调用失败：${err.message}`
+      setError(`AI 调用失败：${err.message}。`)
+      setSending(false)
+      return
     }
 
     const aiMessage = {
@@ -471,8 +489,11 @@ export default function App() {
     setSending(false)
   }
 
+  const needsAI = !thinking && !gameOver && game.turn() === 'b'
+
   let statusText = '轮到你走'
   if (thinking) statusText = 'AI 正在思考…'
+  else if (needsAI) statusText = 'AI 暂停：额度用完或出错了，点「重试 AI」'
   else if (game.isCheckmate()) statusText = game.turn() === 'w' ? '你被将死了' : '你将死了 AI'
   else if (game.isStalemate()) statusText = '逼和，棋局结束'
   else if (game.isDraw()) statusText = '和棋'
@@ -487,6 +508,11 @@ export default function App() {
         </div>
         <div className="top-actions">
           <span className={`cloud-state cloud-${cloudStatus}`}>{CLOUD_LABELS[cloudStatus]}</span>
+          {needsAI && (
+            <button type="button" onClick={() => runAI(state)} disabled={sending}>
+              重试 AI
+            </button>
+          )}
           <button type="button" onClick={handleUndo} disabled={thinking || sending || activeNodes.length === 0}>
             悔棋
           </button>
@@ -581,7 +607,7 @@ export default function App() {
             <p>
               {notice.type === 'switched'
                 ? `${MODEL_LABELS[notice.from] || notice.from} 额度用完或暂时限流，已自动切换到 ${MODEL_LABELS[notice.to] || notice.to}。${notice.context === 'chat' ? '刚才的问题已用新模型重新回答。' : '刚才那步已用新模型重新计算。'}`
-                : '两个模型都没额度或都在限流，这次已用程序按规则兜底。请稍后再试，或检查 Groq 账号额度。'}
+                : '两个模型都没额度或都在限流。这次没有代替你走棋，也没有编造回答；请检查 Groq 账号额度，恢复后点「重试 AI」或重新提问。'}
             </p>
             <button type="button" onClick={() => setNotice(null)}>知道了</button>
           </div>
