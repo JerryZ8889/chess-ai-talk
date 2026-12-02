@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useLayoutEffect, useRef, useState } from 'react'
 import { stepLabel } from '../lib/gameTree.js'
 
 function MoveButton({ node, active, isFocus, withdrawn, onClick }) {
@@ -30,6 +30,22 @@ export default function ChatPanel({
   onModelChange
 }) {
   const [text, setText] = useState('')
+  const inputRef = useRef(null)
+
+  // 输入框初始一行，随文字增高，最多三行；超过后内部滚动
+  useLayoutEffect(() => {
+    const el = inputRef.current
+    if (!el) return
+    el.style.height = 'auto'
+    const style = window.getComputedStyle(el)
+    const line = parseFloat(style.lineHeight) || 20
+    const extra =
+      parseFloat(style.paddingTop) +
+      parseFloat(style.paddingBottom) +
+      parseFloat(style.borderTopWidth) +
+      parseFloat(style.borderBottomWidth)
+    el.style.height = `${Math.min(el.scrollHeight, line * 3 + extra)}px`
+  }, [text])
 
   const submit = (event) => {
     event.preventDefault()
@@ -37,6 +53,13 @@ export default function ChatPanel({
     if (!value || sending) return
     onSend(value)
     setText('')
+  }
+
+  const handleKeyDown = (event) => {
+    if (event.key === 'Enter' && !event.shiftKey && !event.nativeEvent.isComposing) {
+      event.preventDefault()
+      submit(event)
+    }
   }
 
   return (
@@ -102,10 +125,14 @@ export default function ChatPanel({
       </div>
 
       <form className="chat-input" onSubmit={submit}>
-        <input
+        <textarea
+          ref={inputRef}
+          rows={1}
           value={text}
           onChange={(event) => setText(event.target.value)}
+          onKeyDown={handleKeyDown}
           placeholder="问刚才那步，或问下一步怎么走…"
+          title="Enter 发送，Shift+Enter 换行"
           disabled={sending}
         />
         <button type="submit" disabled={sending || !text.trim()}>发送</button>

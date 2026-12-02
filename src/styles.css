@@ -23,7 +23,8 @@ body {
 }
 
 button,
-input {
+input,
+textarea {
   font: inherit;
 }
 
@@ -324,7 +325,7 @@ button:disabled {
   border-top: 1px solid var(--line);
 }
 
-.chat-input input {
+.chat-input textarea {
   flex: 1;
   min-width: 0;
   border: 1px solid var(--line);
@@ -332,9 +333,16 @@ button:disabled {
   padding: 10px 12px;
   outline: none;
   background: #fbfcfa;
+  font: inherit;
+  line-height: 1.5;
+  min-height: calc(1.5em + 22px);
+  max-height: calc(4.5em + 22px);
+  resize: none;
+  overflow-y: auto;
+  box-sizing: border-box;
 }
 
-.chat-input input:focus {
+.chat-input textarea:focus {
   border-color: var(--accent);
   background: white;
 }
