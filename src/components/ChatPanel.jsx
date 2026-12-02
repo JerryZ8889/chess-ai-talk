@@ -46,7 +46,8 @@ export default function ChatPanel({
   onModelChange,
   difficulty,
   onDifficultyChange,
-  difficultyLocked
+  difficultyLocked,
+  mediumOnly
 }) {
   const [text, setText] = useState('')
   const narrow = useNarrowScreen()
@@ -133,14 +134,19 @@ export default function ChatPanel({
                 ))}
               </select>
             </label>
-            <label className="model-switch" title="「中」我走棋前想得更久，下得更好，每步也等得久一些；只管走棋，不影响聊天">
+            <label
+              className="model-switch"
+              title={mediumOnly
+                ? '这个模型是试用的，只有「中」：想得久，每步常要等一两分钟，最多等 4 分钟，再不出来就换 GPT-OSS 接手'
+                : '「中」我想得更久，下得更好，每步也等得久一些；走棋和回答都按这个档位'}
+            >
               <span>难度</span>
               <select
                 value={difficulty}
                 onChange={(event) => onDifficultyChange(event.target.value)}
                 disabled={difficultyLocked}
               >
-                <option value="easy">初</option>
+                <option value="easy" disabled={mediumOnly}>初</option>
                 <option value="medium">中</option>
               </select>
             </label>

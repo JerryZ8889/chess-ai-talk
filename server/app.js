@@ -12,28 +12,57 @@ const PORT = Number(process.env.PORT || 8787)
 const LLM_BASE_URL = (process.env.LLM_BASE_URL || 'https://api.groq.com/openai/v1').replace(/\/$/, '')
 const LLM_API_KEY = process.env.LLM_API_KEY || ''
 const GEMINI_API_KEY = process.env.GEMINI_API_KEY || ''
-// 两家服务都用同一种调用方式（OpenAI 兼容接口），只是地址和密钥不同。排在前面的是默认，后面的是备用。
-// Gemini 免费层级每天只有 20 次（被拒的请求也算），所以只当备用（2026-12-02 Jerry 定）。
+const NVIDIA_API_KEY = process.env.NVIDIA_API_KEY || ''
+const NVIDIA_BASE_URL = 'https://integrate.api.nvidia.com/v1'
+// 各家服务都用同一种调用方式（OpenAI 兼容接口），只是地址和密钥不同。
+// 顺序就是界面下拉框的顺序：第一个是默认。
+// Gemini 免费层级每天只有 20 次（被拒的请求也算），所以放最后（2026-12-02 Jerry 定）。
 // Gemini 3 系列官方建议温度保持默认 1，调低容易绕圈，所以不传温度。
+// NVIDIA 三个模型是试用（免费接口条款只允许测试和评估）：只有「中」档，开思考才下得像样；
+// 免费接口开思考时常排队，一步可能一两分钟甚至更久，所以单独限时，超时后由网页换 GPT-OSS 接手这一步。
+// effortBody：把难度对应的思考力度换成各家认的参数（GLM、MiniMax 认 reasoning_effort；Nemotron 只认开/关思考）
+const reasoningEffort = (effort) => ({ reasoning_effort: effort })
 const MODEL_CONFIG = {
-  'openai/gpt-oss-120b': { baseUrl: LLM_BASE_URL, apiKey: LLM_API_KEY, maxTokens: 8000, sendTemperature: true },
+  'openai/gpt-oss-120b': { baseUrl: LLM_BASE_URL, apiKey: LLM_API_KEY, maxTokens: 8000, sendTemperature: true, effortBody: reasoningEffort },
+  'z-ai/glm-5.3-flash': { baseUrl: NVIDIA_BASE_URL, apiKey: NVIDIA_API_KEY, maxTokens: 16000, trial: true, effortBody: reasoningEffort },
+  'minimaxai/minimax-m3.1-flash': { baseUrl: NVIDIA_BASE_URL, apiKey: NVIDIA_API_KEY, maxTokens: 16000, trial: true, effortBody: reasoningEffort },
+  'nvidia/nemotron-3-ultra-550b-a55b': {
+    baseUrl: NVIDIA_BASE_URL,
+    apiKey: NVIDIA_API_KEY,
+    maxTokens: 16000,
+    trial: true,
+    // 传 reasoning_effort 反而容易想得极久，只开思考、长度交给模型自己定
+    effortBody: () => ({ chat_template_kwargs: { enable_thinking: true } })
+  },
   'gemini-3-flash-preview': {
     baseUrl: 'https://generativelanguage.googleapis.com/v1beta/openai',
     apiKey: GEMINI_API_KEY,
     maxTokens: 30000,
-    sendTemperature: false
+    effortBody: reasoningEffort
   }
 }
+// 网站后台一次请求最多 300 秒（vercel.json 的 maxDuration）。到点 Vercel 直接掐断、什么都不返回，
+// 所以我们自己先在 290 秒收尾，留几秒把结果送回网页。
+// 每次请求只用一个模型；换模型由网页再发一次新请求，所以每个模型都有完整的时间
+const REQUEST_BUDGET_MS = 290_000
+// 试用模型等 240 秒没结果就算超时（Jerry 定），网页随即换 GPT-OSS
+// （环境变量 TRIAL_TIMEOUT_MS 只用于本地测试「等太久就换模型」，线上不设）
+const TRIAL_TIMEOUT_MS = Number(process.env.TRIAL_TIMEOUT_MS) || 240_000
+const NORMAL_TIMEOUT_MS = 120_000
 const ALLOWED_MODELS = Object.keys(MODEL_CONFIG).filter((id) => MODEL_CONFIG[id].apiKey)
 const DEFAULT_MODEL = ALLOWED_MODELS.includes(process.env.LLM_MODEL)
   ? process.env.LLM_MODEL
   : ALLOWED_MODELS[0]
 const MODE = ALLOWED_MODELS.length ? 'llm' : 'mock'
-// 走棋难度 = 模型走棋前想多久（思考力度）。只有初、中两档，不用高档：
-// 高档一步要等两分钟、会超过网站后台 60 秒的上限，实测也没下得更好（见 DESIGN.md 分支二）。
-// 对话回答不受难度影响，固定用低档
+// 难度 = 模型想多久（思考力度）。只有初、中两档，不用高档（见 DESIGN.md 分支二）。
+// 走棋和对话回答都用同一个模型、同一个档位（2026-12-02 Jerry 定）。
+// 试用模型只有「中」：选了它们，不管传来什么都按「中」
 const DIFFICULTY_EFFORT = { easy: 'low', medium: 'medium' }
 const DEFAULT_DIFFICULTY = 'medium'
+function effortFor(model, difficulty) {
+  if (MODEL_CONFIG[model]?.trial) return DIFFICULTY_EFFORT.medium
+  return DIFFICULTY_EFFORT[difficulty] || DIFFICULTY_EFFORT[DEFAULT_DIFFICULTY]
+}
 const SUPABASE_URL = process.env.SUPABASE_URL || ''
 const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || ''
 const supabase = SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
@@ -50,6 +79,8 @@ app.get('/api/health', (_req, res) => {
     mode: MODE,
     model: MODE === 'llm' ? DEFAULT_MODEL : null,
     models: ALLOWED_MODELS,
+    // 只有「中」档的模型（界面上把「初」灰掉）
+    mediumOnly: ALLOWED_MODELS.filter((id) => MODEL_CONFIG[id].trial),
     cloud: supabase ? 'ready' : 'offline'
   })
 })
@@ -337,24 +368,69 @@ function trimRepeatedText(text) {
   return s
 }
 
-async function callLLM(messages, model = DEFAULT_MODEL, temperature = 0.7, effort = 'low') {
+// 模型这次没成：reason 给网页判断（timeout 时下拉框不跟着换），text 是给用户看的真实原因
+function modelFailure(model, reason, text) {
+  const error = new Error(text)
+  error.failure = { model, reason, text }
+  return error
+}
+
+// 把服务方的报错翻译成一句真实的话：是每天的额度、每分钟的限速、太忙，还是别的错误
+function describeHttpError(status, code, message) {
+  const all = `${code} ${message}`
+  const isQuota = status === 429 || /rate.?limit|quota|insufficient|billing_hard_limit|resource_exhausted|too many requests/i.test(all)
+  if (isQuota) {
+    if (/per day|perday|\bTPD\b|\bRPD\b|daily/i.test(all)) {
+      return { reason: 'quota', text: /token|TPD/i.test(all) ? '今天的额度用完了（每天的 token 上限）' : '今天的次数用完了（每天的请求上限）' }
+    }
+    if (/per minute|perminute|\bTPM\b|\bRPM\b/i.test(all)) {
+      return { reason: 'quota', text: '每分钟的额度到上限了，一般等一分钟就恢复' }
+    }
+    if (/too many requests/i.test(all)) return { reason: 'quota', text: '请求太频繁，被限速了' }
+    return { reason: 'quota', text: '额度用完或被限速了' }
+  }
+  if (status === 503 || /unavailable|overloaded|high demand/i.test(all)) {
+    return { reason: 'busy', text: '服务方这会儿太忙' }
+  }
+  if (status === 401 || status === 403) return { reason: 'error', text: `密钥不对或没有权限（${status}）` }
+  return { reason: 'error', text: `出错了（${status}）：${message.slice(0, 120)}` }
+}
+
+// 只用这一个模型试一次。换不换模型由网页决定（每换一次都能马上告诉用户）
+async function callLLM(messages, model, temperature, effort, deadline) {
   const chosenModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
   const config = MODEL_CONFIG[chosenModel]
-  const response = await fetch(`${config.baseUrl}/chat/completions`, {
-    method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      Authorization: `Bearer ${config.apiKey}`
-    },
-    body: JSON.stringify({
-      model: chosenModel,
-      messages,
-      ...(config.sendTemperature ? { temperature } : {}),
-      max_tokens: config.maxTokens,
-      reasoning_effort: effort
+  // 这次最多等多久：模型自己的时限和整个请求剩下的时间，取短的
+  const waitMs = Math.min(config.trial ? TRIAL_TIMEOUT_MS : NORMAL_TIMEOUT_MS, deadline - Date.now())
+  const slowError = () => modelFailure(chosenModel, 'timeout', `等待超时（${Math.round(waitMs / 1000)} 秒）`)
+  if (waitMs < 5000) throw slowError()
+  const controller = new AbortController()
+  const timer = setTimeout(() => controller.abort(), waitMs)
+  let response
+  let raw
+  try {
+    response = await fetch(`${config.baseUrl}/chat/completions`, {
+      method: 'POST',
+      signal: controller.signal,
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${config.apiKey}`
+      },
+      body: JSON.stringify({
+        model: chosenModel,
+        messages,
+        ...(config.sendTemperature ? { temperature } : {}),
+        max_tokens: config.maxTokens,
+        ...config.effortBody(effort)
+      })
     })
-  })
-  const raw = await response.text()
+    raw = await response.text()
+  } catch (error) {
+    if (error?.name === 'AbortError') throw slowError()
+    throw modelFailure(chosenModel, 'error', `连不上服务方：${String(error?.message || error).slice(0, 100)}`)
+  } finally {
+    clearTimeout(timer)
+  }
   if (!response.ok) {
     let payload = {}
     try {
@@ -362,33 +438,21 @@ async function callLLM(messages, model = DEFAULT_MODEL, temperature = 0.7, effor
     } catch {
       payload = {}
     }
-    // Gemini 的错误包在一个数组里：[{ error: {...} }]
-    const errorInfo = (Array.isArray(payload) ? payload[0]?.error : payload.error) || {}
+    // Gemini 的错误包在一个数组里：[{ error: {...} }]；NVIDIA 限速时是 { status, title }
+    const errorInfo = (Array.isArray(payload) ? payload[0]?.error : payload.error) || payload || {}
     const code = String(errorInfo.code || errorInfo.status || errorInfo.type || '')
-    const message = String(errorInfo.message || raw.slice(0, 180))
-    const quota =
-      response.status === 429 ||
-      /rate.?limit|quota|insufficient|billing_hard_limit|resource_exhausted/i.test(`${code} ${message}`)
-    // 服务方一时太忙（Gemini 免费层级高峰期常见「high demand」），换一个模型就好
-    const busy = !quota && (response.status === 503 || /unavailable|overloaded|high demand/i.test(`${code} ${message}`))
-    const error = new Error(`${chosenModel} 不可用：${message.slice(0, 160)}`)
-    error.quota = quota
-    error.busy = busy
-    error.model = chosenModel
-    throw error
+    const message = String(errorInfo.message || errorInfo.title || raw.slice(0, 180))
+    const { reason, text } = describeHttpError(response.status, code, message)
+    throw modelFailure(chosenModel, reason, text)
   }
   let data
   try {
     data = JSON.parse(raw)
   } catch {
-    throw new Error('模型服务返回的内容无法解析')
+    throw modelFailure(chosenModel, 'error', '返回的内容看不懂')
   }
   const content = data?.choices?.[0]?.message?.content
-  if (!content) {
-    const empty = new Error('模型没有返回内容')
-    empty.retryable = true
-    throw empty
-  }
+  if (!content) throw modelFailure(chosenModel, 'empty', '这次没有给出结果')
   const result = { text: String(content) }
   const details = data?.usage?.prompt_tokens_details
   if (details && typeof details.cached_tokens === 'number') {
@@ -398,43 +462,6 @@ async function callLLM(messages, model = DEFAULT_MODEL, temperature = 0.7, effor
     }
   }
   return result
-}
-
-async function callWithFallback(messages, preferredModel, temperature = 0.7, effort = 'low') {
-  const first = ALLOWED_MODELS.includes(preferredModel) ? preferredModel : DEFAULT_MODEL
-  const order = [first, ...ALLOWED_MODELS.filter((id) => id !== first)]
-  const errors = []
-  let firstReason = 'quota'
-
-  for (const model of order) {
-    try {
-      const result = await callLLM(messages, model, temperature, effort)
-      return {
-        text: result.text,
-        cache: result.cache,
-        model,
-        switchedFrom: model === first ? null : first,
-        switchReason: firstReason
-      }
-    } catch (error) {
-      // 额度/限流、服务方太忙、空回答都算可切换；其他错误直接抛出
-      if (!error.quota && !error.busy && !error.retryable) throw error
-      errors.push(error)
-      if (errors.length === 1) firstReason = error.quota ? 'quota' : error.busy ? 'busy' : 'empty'
-    }
-  }
-
-  // 都失败：全是额度/限流/太忙时弹「暂时都用不了」；否则按普通错误处理
-  if (errors.every((error) => error.quota || error.busy)) {
-    const exhausted = new Error('模型都暂时用不了（额度、限流或服务方太忙）')
-    exhausted.quota = true
-    exhausted.bothExhausted = true
-    exhausted.detail = errors[0]?.message || ''
-    throw exhausted
-  }
-  const failed = new Error(errors[0]?.message || '模型没有返回内容')
-  failed.retryable = true
-  throw failed
 }
 
 function mockMove(legalMoves) {
@@ -475,7 +502,7 @@ app.post('/api/move', async (req, res) => {
   try {
     const { fen, legalMoves, history, retryNote, model, difficulty } = req.body || {}
     const usedModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
-    const effort = DIFFICULTY_EFFORT[difficulty] || DIFFICULTY_EFFORT[DEFAULT_DIFFICULTY]
+    const deadline = Date.now() + REQUEST_BUDGET_MS
     if (!Array.isArray(legalMoves) || legalMoves.length === 0) {
       return res.status(400).json({ error: '当前没有可选着法，请把合法着法清单传过来' })
     }
@@ -488,12 +515,12 @@ app.post('/api/move', async (req, res) => {
 
     let result = null
     let attempts = 0
-    let lastError = ''
-    let currentModel = usedModel
-    let switchNotice = null
-    let quotaNotice = null
+    let lastError = retryNote || ''
+    let failure = null
 
     if (MODE === 'llm') {
+      // 同一个模型最多试两次：只有「选了不合法的棋 / 格式不对」才再给一次机会；
+      // 额度、太忙、超时这类直接如实报告，由网页决定换谁
       while (attempts < 2) {
         attempts += 1
         const side = legalMoves[0]?.color === 'w' ? '白方' : '黑方'
@@ -508,20 +535,18 @@ app.post('/api/move', async (req, res) => {
           },
           {
             role: 'user',
-            content: `当前局面 FEN：${fen}\n轮到 ${side} 走。\n最近着法：${recent}\n\n合法着法清单：\n${moveList}\n\n${retryNote ? `上一次你选的着法有问题：${retryNote}。请重新选。\n` : ''}请选一步，并写一句用户暂时看不到的私有理由。`
+            content: `当前局面 FEN：${fen}\n轮到 ${side} 走。\n最近着法：${recent}\n\n合法着法清单：\n${moveList}\n\n${lastError ? `上一次你选的着法有问题：${lastError}。请重新选。\n` : ''}请选一步，并写一句用户暂时看不到的私有理由。`
           }
         ]
         try {
-          const completion = await callWithFallback(messages, currentModel, 0.7, effort)
-          currentModel = completion.model
-          if (completion.switchedFrom && !switchNotice) {
-            switchNotice = {
-              from: completion.switchedFrom,
-              to: completion.model,
-              reason: completion.switchReason || 'quota'
-            }
+          const completion = await callLLM(messages, usedModel, 0.7, effortFor(usedModel, difficulty), deadline)
+          let parsed
+          try {
+            parsed = extractJson(completion.text)
+          } catch {
+            lastError = '没有按规定格式回答'
+            continue
           }
-          const parsed = extractJson(completion.text)
           const candidate = String(parsed.move || parsed.uci || parsed.san || '').trim()
           const chosen = legalMap.get(candidate.toLowerCase())
           if (!chosen) {
@@ -549,35 +574,17 @@ app.post('/api/move', async (req, res) => {
           }
           break
         } catch (error) {
-          if (error.quota) {
-            quotaNotice = { bothExhausted: true, detail: error.message }
-            lastError = error.message
-            break
-          }
-          lastError = error instanceof Error ? error.message : '模型调用失败'
+          failure = error.failure || { model: usedModel, reason: 'error', text: `出错了：${String(error?.message || error).slice(0, 120)}` }
+          break
         }
+      }
+      if (!result && !failure) {
+        failure = { model: usedModel, reason: 'illegal', text: `两次都没给出合法的棋（${lastError}）` }
       }
     }
 
-    if (quotaNotice) {
-      return res.json({
-        move: null,
-        source: 'quota',
-        model: currentModel,
-        switchNotice,
-        quotaNotice
-      })
-    }
-
-    if (!result && MODE === 'llm') {
-      return res.json({
-        move: null,
-        source: 'error',
-        model: currentModel,
-        switchNotice,
-        error: lastError || '模型没有给出合法着法',
-        quotaNotice: null
-      })
+    if (failure) {
+      return res.json({ move: null, source: 'failure', model: usedModel, failure })
     }
 
     if (!result) {
@@ -585,12 +592,7 @@ app.post('/api/move', async (req, res) => {
       result.attempts = attempts
     }
 
-    res.json({
-      ...result,
-      model: currentModel,
-      switchNotice,
-      quotaNotice: null
-    })
+    res.json({ ...result, model: usedModel })
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : '走子服务出错' })
   }
@@ -598,7 +600,8 @@ app.post('/api/move', async (req, res) => {
 
 app.post('/api/chat', async (req, res) => {
   try {
-    const { question, activeLine, steps, withdrawnSteps, history, model } = req.body || {}
+    const { question, activeLine, steps, withdrawnSteps, history, model, difficulty } = req.body || {}
+    const deadline = Date.now() + REQUEST_BUDGET_MS
     const usedModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
     const cleanQuestion = String(question || '').trim()
     if (!cleanQuestion) return res.status(400).json({ error: '问题不能为空' })
@@ -647,27 +650,17 @@ app.post('/api/chat', async (req, res) => {
     ]
 
     try {
-      const completion = await callWithFallback(messages, usedModel, 0.4)
+      // 回答和走棋用同一个模型、同一个档位；只试这一个模型，换不换由网页决定
+      const completion = await callLLM(messages, usedModel, 0.4, effortFor(usedModel, difficulty), deadline)
       res.json({
         answer: trimRepeatedText(completion.text),
         source: 'llm',
-        model: completion.model,
-        cache: completion.cache || null,
-        switchNotice: completion.switchedFrom
-          ? { from: completion.switchedFrom, to: completion.model, reason: completion.switchReason || 'quota' }
-          : null
+        model: usedModel,
+        cache: completion.cache || null
       })
     } catch (error) {
-      const message = error instanceof Error ? error.message : '模型调用失败'
-      res.json({
-        answer: '',
-        source: error.quota ? 'quota' : 'error',
-        model: usedModel,
-        error: error.quota ? null : message,
-        quotaNotice: error.quota
-          ? { bothExhausted: true, detail: message }
-          : null
-      })
+      const failure = error.failure || { model: usedModel, reason: 'error', text: `出错了：${String(error?.message || error).slice(0, 120)}` }
+      res.json({ answer: '', source: 'failure', model: usedModel, failure })
     }
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : '对话服务出错' })
@@ -689,4 +682,4 @@ if (process.env.VERCEL !== '1' && fs.existsSync(distDir)) {
 export default app
 
 // 单独导出给核对用：拿真实棋局跑一遍，看算出来的局面事实对不对
-export { describeRecentFacts }
+export { describeRecentFacts, describeHttpError }

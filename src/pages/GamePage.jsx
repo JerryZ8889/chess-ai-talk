@@ -20,14 +20,27 @@ import {
 // 本机兜底存档按「人 + 对局」分开，两个人在同一台设备上用也不会串
 const localStateKey = (userId, gameId) => `chess-ai-talk-state-v2:${userId}:${gameId}`
 const MODEL_STORAGE_KEY = 'chess-ai-talk-model'
-const MODEL_OPTIONS = ['openai/gpt-oss-120b', 'gemini-3-flash-preview']
-// 走棋难度：初/中 = 模型走棋前想多久；只管走棋，对话不受影响
+// 下拉框顺序：GPT-OSS（默认）→ 三个 NVIDIA 试用模型 → Gemini。实际列出哪些由后台按密钥决定
+const MODEL_OPTIONS = [
+  'openai/gpt-oss-120b',
+  'z-ai/glm-5.3-flash',
+  'minimaxai/minimax-m3.1-flash',
+  'nvidia/nemotron-3-ultra-550b-a55b',
+  'gemini-3-flash-preview'
+]
+// 难度：初/中 = 模型想多久；走棋和对话回答都按这个档位
 const DIFFICULTY_STORAGE_KEY = 'chess-ai-talk-difficulty'
 const DIFFICULTY_OPTIONS = ['easy', 'medium']
+// 只有「中」档的模型（NVIDIA 试用模型），后台 /api/health 也会告诉前端
+const MEDIUM_ONLY_DEFAULT = ['z-ai/glm-5.3-flash', 'minimaxai/minimax-m3.1-flash', 'nvidia/nemotron-3-ultra-550b-a55b']
 const MODEL_LABELS = {
   'openai/gpt-oss-120b': 'GPT-OSS 120B',
+  'z-ai/glm-5.3-flash': 'GLM 5.3 Flash',
+  'minimaxai/minimax-m3.1-flash': 'MiniMax M3.1 Flash',
+  'nvidia/nemotron-3-ultra-550b-a55b': 'Nemotron 3 Ultra',
   'gemini-3-flash-preview': 'Gemini 3 Flash'
 }
+const modelLabel = (id) => MODEL_LABELS[id] || id
 function serializeMoves(moves) {
   return moves.map((move) => ({
     from: move.from,
@@ -82,13 +95,20 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
     return MODEL_OPTIONS.includes(saved) ? saved : MODEL_OPTIONS[0]
   })
   const [availableModels, setAvailableModels] = useState(MODEL_OPTIONS)
+  const [mediumOnly, setMediumOnly] = useState(MEDIUM_ONLY_DEFAULT)
   const [difficulty, setDifficulty] = useState(() => {
     const saved = localStorage.getItem(DIFFICULTY_STORAGE_KEY)
     // 以前存过的「难」已取消，回到「中」
     return DIFFICULTY_OPTIONS.includes(saved) ? saved : 'medium'
   })
+  // 只有「中」档的模型：不改用户存下的难度，只是这时按「中」走、「初」灰掉；换回别的模型又恢复原来的选择
+  const modelMediumOnly = mediumOnly.includes(model)
+  const effectiveDifficulty = modelMediumOnly ? 'medium' : difficulty
   const [error, setError] = useState('')
+  // 模型切换弹窗：{ lines: [...] }，每换一次模型加一行，点「确定」才关
   const [notice, setNotice] = useState(null)
+  // 这会儿实际在想的是哪个模型（换模型接手时和下拉框不一样）
+  const [workingModel, setWorkingModel] = useState(null)
 
   const currentNode = state.nodes[state.currentId]
   const game = useMemo(() => new Chess(currentNode.fenAfter), [currentNode.fenAfter])
@@ -174,6 +194,7 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
           setAvailableModels(data.models)
           if (!data.models.includes(model)) setModel(data.models[0])
         }
+        if (Array.isArray(data.mediumOnly)) setMediumOnly(data.mediumOnly)
       })
       .catch(() => setMode('offline'))
   }, [])
@@ -185,6 +206,49 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
   useEffect(() => {
     localStorage.setItem(DIFFICULTY_STORAGE_KEY, difficulty)
   }, [difficulty])
+
+  // 弹窗里加一行：每换一次模型、每个模型出了什么事，都当场如实告诉用户
+  function addNoticeLine(line) {
+    setNotice((prev) => ({ lines: [...(prev?.lines || []), line] }))
+  }
+
+  // 让模型走棋或回答。后台每次只用一个模型；这个不成，网页马上弹窗说明原因，再换下一个发一次。
+  // 顺序：先用选的模型，然后 GPT-OSS、Gemini（不找试用模型接手：它们都慢）。
+  // 下拉框：选的模型是「等待超时」时不换（试用模型偶尔排队，下次还先用它）；
+  // 是没额度、太忙、出错等其他原因时，换成接手成功的那个模型。
+  async function askModels(kind, buildBody) {
+    const chain = [model, ...availableModels.filter((id) => id !== model && !mediumOnly.includes(id))]
+    let firstReason = null
+    for (let i = 0; i < chain.length; i += 1) {
+      const current = chain[i]
+      setWorkingModel(current)
+      let data
+      try {
+        const response = await fetch(`/api/${kind}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(buildBody(current))
+        })
+        data = await response.json().catch(() => ({}))
+        if (!response.ok) {
+          data = { failure: { reason: 'error', text: `出错了（${response.status}）：${data.error || '网站后台没给出原因'}` } }
+        }
+      } catch (err) {
+        data = { failure: { reason: 'error', text: `连不上网站后台：${err.message}` } }
+      }
+      if (!data.failure) {
+        if (i > 0 && firstReason !== 'timeout') setModel(current)
+        return data
+      }
+      if (i === 0) firstReason = data.failure.reason
+      const next = chain[i + 1]
+      addNoticeLine(`${modelLabel(current)} ${data.failure.text}，${next ? `已切换至 ${modelLabel(next)}。` : '没有别的模型可以接手了。'}`)
+    }
+    addNoticeLine(kind === 'move'
+      ? '这一步没走成，棋局先停在这里，稍后点「重试 AI」再试。'
+      : '这个问题没回答成，稍后可以再问一次。')
+    return null
+  }
 
   function canDragPiece(piece) {
     if (!piece || thinking || gameOver) return false
@@ -243,41 +307,19 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
     setError('')
     let response
 
-    try {
-      const history = getActiveNodes(baseState).map((node) => node.san).slice(-8)
-      const responseRaw = await fetch('/api/move', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          fen: baseNode.fenAfter,
-          legalMoves: legal,
-          history,
-          model,
-          difficulty
-        })
-      })
-      const data = await responseRaw.json()
-      if (!responseRaw.ok) throw new Error(data.error || '走子服务出错')
-      response = data
-      if (data.switchNotice) {
-        setModel(data.switchNotice.to)
-        setNotice({ type: 'switched', ...data.switchNotice, context: 'move' })
-      }
-      if (data.quotaNotice) {
-        setNotice({ type: 'quota', ...data.quotaNotice, context: 'move' })
-        setThinking(false)
-        return
-      }
-      if (!data.move) {
-        setError(`AI 没能给出合法着法：${data.error || '请重试'}。棋局先停在这里。`)
-        setThinking(false)
-        return
-      }
-    } catch (err) {
-      setError(`AI 调用失败：${err.message}。棋局先停在这里，可以点「重试 AI」。`)
+    const history = getActiveNodes(baseState).map((node) => node.san).slice(-8)
+    const data = await askModels('move', (useModel) => ({
+      fen: baseNode.fenAfter,
+      legalMoves: legal,
+      history,
+      model: useModel,
+      difficulty: effectiveDifficulty
+    }))
+    if (!data?.move) {
       setThinking(false)
       return
     }
+    response = data
 
     const chosen =
       legal.find((m) => m.uci === response.move) ||
@@ -378,45 +420,22 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
     setState((prev) => ({ ...prev, messages: [...prev.messages, userMessage] }))
     setSending(true)
 
-    let answer = ''
-    let source = 'error'
-    try {
-      const response = await fetch('/api/chat', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          question,
-          currentFen: currentNode.fenAfter,
-          activeLine: activeNodes.map((node) => node.san),
-          steps: activeNodes.map(compactStep),
-          withdrawnSteps: withdrawnNodes.map(compactStep),
-          history: state.messages.filter((message) => message.role === 'user').slice(-6).map((message) => message.text),
-          model
-        })
-      })
-      const data = await response.json()
-      if (!response.ok) throw new Error(data.error || '对话服务出错')
-      if (data.switchNotice) {
-        setModel(data.switchNotice.to)
-        setNotice({ type: 'switched', ...data.switchNotice, context: 'chat' })
-      }
-      if (data.quotaNotice) {
-        setNotice({ type: 'quota', ...data.quotaNotice, context: 'chat' })
-        setSending(false)
-        return
-      }
-      if (!data.answer) {
-        setError(`AI 没能回答：${data.error || '请重试'}。`)
-        setSending(false)
-        return
-      }
-      answer = data.answer
-      source = data.source
-    } catch (err) {
-      setError(`AI 调用失败：${err.message}。`)
+    const data = await askModels('chat', (useModel) => ({
+      question,
+      currentFen: currentNode.fenAfter,
+      activeLine: activeNodes.map((node) => node.san),
+      steps: activeNodes.map(compactStep),
+      withdrawnSteps: withdrawnNodes.map(compactStep),
+      history: state.messages.filter((message) => message.role === 'user').slice(-6).map((message) => message.text),
+      model: useModel,
+      difficulty: effectiveDifficulty
+    }))
+    if (!data?.answer) {
       setSending(false)
       return
     }
+    const answer = data.answer
+    const source = data.source
 
     const aiMessage = {
       id: makeNodeId(),
@@ -433,7 +452,7 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
   const needsAI = !thinking && !gameOver && game.turn() === 'b'
 
   let statusText = '轮到你走'
-  if (thinking) statusText = '黑方正在思考…'
+  if (thinking) statusText = `黑方正在思考…（${modelLabel(workingModel || model)}）`
   else if (needsAI) statusText = '黑方暂停：额度用完或出错了，点「重试 AI」'
   else if (game.isCheckmate()) statusText = game.turn() === 'w' ? '你被将死了' : '你将死了 AI'
   else if (game.isStalemate()) statusText = '逼和，棋局结束'
@@ -520,9 +539,10 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
           modelLabels={MODEL_LABELS}
           availableModels={availableModels}
           onModelChange={setModel}
-          difficulty={difficulty}
+          difficulty={effectiveDifficulty}
           onDifficultyChange={setDifficulty}
-          difficultyLocked={thinking}
+          difficultyLocked={thinking || sending}
+          mediumOnly={modelMediumOnly}
         />
 
         <MoveRecord activeNodes={activeNodes} withdrawnNodes={withdrawnNodes} />
@@ -558,12 +578,10 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
       {notice && (
         <div className="modal-backdrop">
           <div className="modal notice-modal">
-            <h3>{notice.type === 'switched' ? '模型已自动切换' : '模型都暂时用不了'}</h3>
-            <p>
-              {notice.type === 'switched'
-                ? `${MODEL_LABELS[notice.from] || notice.from} ${notice.reason === 'empty' ? '这次没有给出结果' : notice.reason === 'busy' ? '服务方这会儿太忙' : '额度用完或暂时限流'}，已自动切换到 ${MODEL_LABELS[notice.to] || notice.to}。${notice.context === 'chat' ? '刚才的问题已用新模型重新回答。' : '刚才那步已用新模型重新计算。'}`
-                : '两个模型都没额度、在限流或服务方太忙。这次没有代替你走棋，也没有编造回答；限流一般等一分钟就好，之后点「重试 AI」或重新提问。'}
-            </p>
+            <h3>模型切换</h3>
+            {notice.lines.map((line, index) => (
+              <p key={index}>{line}</p>
+            ))}
             <button type="button" onClick={() => setNotice(null)}>确定</button>
           </div>
         </div>
