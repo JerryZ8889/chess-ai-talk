@@ -51,6 +51,24 @@ export default function ChatPanel({
 }) {
   const [text, setText] = useState('')
   const inputRef = useRef(null)
+  const messagesRef = useRef(null)
+  const messageElsRef = useRef({})
+  const lastUserMessageIdRef = useRef(
+    [...messages].reverse().find((message) => message.role === 'user')?.id || null
+  )
+
+  // 发送新问题后，把这条用户消息滚到对话区最上方；AI 回答追加时不再滚动
+  useLayoutEffect(() => {
+    const lastUser = [...messages].reverse().find((message) => message.role === 'user')
+    if (!lastUser || lastUser.id === lastUserMessageIdRef.current) return
+    lastUserMessageIdRef.current = lastUser.id
+    const container = messagesRef.current
+    const el = messageElsRef.current[lastUser.id]
+    if (container && el) {
+      const offset = el.getBoundingClientRect().top - container.getBoundingClientRect().top
+      container.scrollTop += offset
+    }
+  }, [messages])
 
   // 输入框初始一行，随文字增高，最多三行；超过后内部滚动
   useLayoutEffect(() => {
@@ -126,14 +144,21 @@ export default function ChatPanel({
         )}
       </div>
 
-      <div className="messages">
+      <div className="messages" ref={messagesRef}>
         {messages.length === 0 && (
           <div className="empty-message">
             比如问：「刚才你为什么走那步？」「我下一步走什么好？」
           </div>
         )}
         {messages.map((message) => (
-          <div key={message.id} className={`message ${message.role}`}>
+          <div
+            key={message.id}
+            ref={(el) => {
+              if (el) messageElsRef.current[message.id] = el
+              else delete messageElsRef.current[message.id]
+            }}
+            className={`message ${message.role}`}
+          >
             <div className="message-role">{message.role === 'user' ? '你' : 'AI'}</div>
             <div className="message-bubble"><MessageText text={message.text} /></div>
             {message.source === 'mock' && message.role === 'ai' && (
