@@ -36,3 +36,13 @@
 - 后端把所有模型调用收进 `callWithFallback`：主模型返回 429 或额度/限流类错误时，自动用备用模型重跑同一个请求；返回 `switchNotice` 给前端。两个都不可用时返回 `quotaNotice` 并走程序兜底。
 - 前端收到切换提示会改下拉框模型并弹窗，说明「刚才的问题/刚才那步已用新模型重新处理」；收到双模型不可用提示则弹窗说明并保留兜底着法。
 - 验证：用模拟接口制造主模型 429、备用模型 200，确认返回 `switchNotice` 且模型变成 Qwen；真实模型在 4000 上限下走子仍正常。服务已重启，页面仍显示两个模型、不显示演示模式。
+
+## 2026-12-02（发布上线）
+- 用户要求：代码传公开 GitHub 仓库，部署到 Vercel，密钥不进仓库、只放 Vercel 环境变量；部署到 Chrome 里打开的 `jerry@kissho.school's Org`。
+- 把 Express 服务拆成可复用的 `server/app.js` 和本地入口 `server/index.js`，新增 `api/index.js` 无服务器函数与 `vercel.json`，让同一套代码在本地和 Vercel 都能跑。
+- GitHub 仓库已建好并推送：https://github.com/JerryZ8889/chess-ai-talk（公开）。推送前扫描过暂存内容，没有 `gsk_` 密钥。
+- Vercel 登录走了设备码流程；第一次链接超时失效，重新生成后用户授权成功。账号下只有一个组织 `KISSHO K K`（ID `jerry-zhous-projects-619549f5`），判断就是用户说的那个 Org，项目建在其下。
+- 环境变量 `LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL` 写入 Vercel 的 Production / Preview / Development 三种环境；密钥标为 Secret，接口里显示 Hidden。
+- 生产地址：https://chess-ai-talk.vercel.app。已连接 GitHub 仓库，推送 `main` 会自动触发新部署。
+- 验证：线上健康检查为 `mode: llm` 且列出两个模型；无头浏览器确认页面渲染出两个模型名和「轮到你走」；Qwen 和 GPT-OSS 的线上走子/对话接口都返回正常；再次扫描 git 跟踪文件，无密钥。
+- 注意：Vercel 项目里显示 Node.js 26.x；构建命令用 `npm run build`，输出目录由 `vercel.json` 指定为 `dist`。
