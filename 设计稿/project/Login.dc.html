@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>登录 · 国际象棋 · 边下边聊</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#F3F8FE}
+a{color:#1474D0}a:hover{color:#0F5FAF}
+</style>
+</helmet>
+<div style="min-height: 100vh; box-sizing: border-box; background: #F3F8FE; color: #14243A; font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif; padding: 40px 20px; display: flex; align-items: center; justify-content: center">
+  <form style="width: 100%; max-width: 420px; box-sizing: border-box; background: #FFFFFF; border: 1px solid #E2ECF7; border-radius: 24px; box-shadow: 0 1px 2px rgba(20,50,90,0.04), 0 16px 40px rgba(20,50,90,0.08); padding: 40px 36px 36px; display: flex; flex-direction: column; gap: 24px; margin: 0">
+    <div aria-hidden="true" style="display: flex; justify-content: center; gap: 2px">
+      <img src="/_blob/2fc3ef91505483be736762032cd7492c" alt="" style="width: 44px; height: 44px">
+      <img src="/_blob/bc8a7ce19e7978d0a453bdd75de04f61" alt="" style="width: 44px; height: 44px">
+      <img src="/_blob/f9e1c345f73928e657aacd8e721831b8" alt="" style="width: 52px; height: 52px; margin-top: -8px">
+      <img src="/_blob/932088e9fc1431cae2b25563b0977025" alt="" style="width: 44px; height: 44px">
+      <img src="/_blob/c619f12300e41cb139c34a71e56992f7" alt="" style="width: 44px; height: 44px">
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 6px; text-align: center">
+      <h1 style="margin: 0; font-size: 24px; font-weight: 700; letter-spacing: 0.5px">国际象棋 · 边下边聊</h1>
+      <p style="margin: 0; font-size: 14px; color: #52657D">输入名字进入，你的棋局只存在你自己名下。</p>
+    </div>
+
+    <div style="display: flex; flex-direction: column; gap: 8px">
+      <label for="name" style="font-size: 13px; font-weight: 600; color: #3E5168">你的名字</label>
+      <input id="name" type="text" autocomplete="off" placeholder="输入名字" value="{{ typed }}" style="height: 48px; box-sizing: border-box; padding: 0 14px; border: 1px solid {{ inputBorder }}; border-radius: 14px; background: #FAFCFF; color: #14243A; font-family: inherit; font-size: 15px">
+      <sc-if value="{{ showError }}" hint-placeholder-val="{{ false }}">
+        <p style="margin: 0; display: flex; align-items: center; gap: 6px; font-size: 13px; color: #9A2F2A">
+          <svg aria-hidden="true" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="9"></circle><path d="M12 7.5v5.5"></path><path d="M12 16.5h.01"></path></svg>
+          没有这个用户，检查一下名字
+        </p>
+      </sc-if>
+    </div>
+
+    <a href="Games.dc.html" style="height: 48px; border-radius: 14px; background: #1474D0; color: #FFFFFF; font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 8px; text-decoration: none">
+      进入
+      <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="m13 6 6 6-6 6"></path></svg>
+    </a>
+  </form>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"showError":{"editor":"boolean","default":false},"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const showError = this.props.showError ?? false;
+    return {
+      showError: showError,
+      typed: showError ? 'Jery' : '',
+      inputBorder: showError ? '#E5A9A5' : '#D6E4F3',
+    };
+  }
+}
+</script>
+</body>
+</html>

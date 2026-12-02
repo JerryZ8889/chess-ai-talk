@@ -5,6 +5,7 @@ import { Chess } from 'chess.js'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@supabase/supabase-js'
+import { findUserById, findUserByName, publicUser } from './users.js'
 
 const app = express()
 const PORT = Number(process.env.PORT || 8787)
@@ -39,7 +40,61 @@ function validGameId(id) {
   return /^[A-Za-z0-9_-]{6,64}$/.test(String(id || ''))
 }
 
-app.get('/api/game/:id', async (req, res) => {
+// 登录：只认 server/users.js 里的名字
+app.post('/api/login', (req, res) => {
+  const user = findUserByName(req.body?.name)
+  if (!user) return res.status(404).json({ error: '没有这个用户' })
+  res.json({ user: publicUser(user) })
+})
+
+// 读写对局都要带上当前用户（请求头 X-Chess-User 放用户编号）
+function requireUser(req, res, next) {
+  const user = findUserById(String(req.get('x-chess-user') || ''))
+  if (!user) return res.status(401).json({ error: '请先登录' })
+  req.user = user
+  next()
+}
+
+// 列表卡片要的摘要：当前局面、上一步、第几回合、聊了几次、状态
+function summarizeGame(row) {
+  const nodes = row.state?.nodes || {}
+  const current = nodes[row.state?.currentId]
+  if (!current || !current.ply) return null // 一步没走的局不列出来
+
+  const game = new Chess(current.fenAfter)
+  let status = game.turn() === 'w' ? 'turn' : 'paused'
+  if (game.isCheckmate()) status = game.turn() === 'w' ? 'lost' : 'won'
+  else if (game.isDraw()) status = 'draw'
+
+  const messages = Array.isArray(row.state.messages) ? row.state.messages : []
+  return {
+    id: row.id,
+    fen: current.fenAfter,
+    lastMove: current.from ? { from: current.from, to: current.to } : null,
+    moveNumber: current.moveNumber,
+    chats: messages.filter((message) => message.role === 'user').length,
+    status,
+    createdAt: row.created_at,
+    updatedAt: row.updated_at
+  }
+}
+
+app.get('/api/games', requireUser, async (req, res) => {
+  if (!supabase) return res.status(503).json({ error: '云端保存还没有配置好' })
+  try {
+    const { data, error } = await supabase
+      .from('games')
+      .select('id, state, created_at, updated_at')
+      .eq('owner', req.user.id)
+      .order('updated_at', { ascending: false })
+    if (error) throw error
+    res.json({ games: (data || []).map(summarizeGame).filter(Boolean) })
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : '读取对局列表失败' })
+  }
+})
+
+app.get('/api/game/:id', requireUser, async (req, res) => {
   const id = String(req.params.id || '')
   if (!validGameId(id)) return res.status(400).json({ error: '对局编号不合法' })
   if (!supabase) return res.status(503).json({ error: '云端保存还没有配置好' })
@@ -47,18 +102,19 @@ app.get('/api/game/:id', async (req, res) => {
   try {
     const { data, error } = await supabase
       .from('games')
-      .select('state, updated_at')
+      .select('state, owner, updated_at')
       .eq('id', id)
       .maybeSingle()
     if (error) throw error
     if (!data) return res.status(404).json({ error: '找不到这局棋' })
+    if (data.owner !== req.user.id) return res.status(403).json({ error: '这局棋不是你的' })
     res.json({ id, state: data.state, updatedAt: data.updated_at })
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : '读取云端对局失败' })
   }
 })
 
-app.post('/api/game', async (req, res) => {
+app.post('/api/game', requireUser, async (req, res) => {
   const { id, state } = req.body || {}
   if (!validGameId(id)) return res.status(400).json({ error: '对局编号不合法' })
   if (!state?.nodes?.root || !state.nodes[state.currentId]) {
@@ -67,8 +123,18 @@ app.post('/api/game', async (req, res) => {
   if (!supabase) return res.status(503).json({ error: '云端保存还没有配置好' })
 
   try {
+    const { data: existing, error: readError } = await supabase
+      .from('games')
+      .select('owner')
+      .eq('id', id)
+      .maybeSingle()
+    if (readError) throw readError
+    if (existing && existing.owner !== req.user.id) {
+      return res.status(403).json({ error: '这局棋不是你的' })
+    }
+
     const { error } = await supabase.from('games').upsert(
-      { id, state, updated_at: new Date().toISOString() },
+      { id, owner: req.user.id, state, updated_at: new Date().toISOString() },
       { onConflict: 'id' }
     )
     if (error) throw error

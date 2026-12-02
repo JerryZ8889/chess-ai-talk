@@ -1,0 +1,144 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>我的对局 · 国际象棋 · 边下边聊</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<style>
+body{margin:0;background:#F3F8FE}
+a{color:#1474D0}a:hover{color:#0F5FAF}
+</style>
+</helmet>
+<div style="min-height: 100vh; box-sizing: border-box; background: #F3F8FE; color: #14243A; font-family: 'Inter', -apple-system, BlinkMacSystemFont, 'PingFang SC', 'Noto Sans SC', 'Microsoft YaHei', sans-serif; padding: 28px 40px 48px">
+<div style="max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 28px">
+
+  <!-- 顶栏：和对局页一致，右边是当前用户和退出 -->
+  <header style="display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 16px 24px">
+    <div style="display: flex; flex-direction: column; gap: 4px; min-width: 0">
+      <h1 style="margin: 0; font-size: 24px; font-weight: 700; letter-spacing: 0.5px">国际象棋 · 边下边聊</h1>
+      <p style="margin: 0; font-size: 14px; color: #52657D">你执白先走，AI 执黑。一边下棋，一边讨论。</p>
+    </div>
+    <div style="display: flex; align-items: center; gap: 10px">
+      <span style="display: inline-flex; align-items: center; gap: 8px; height: 44px; padding: 0 14px 0 6px; border-radius: 999px; background: #FFFFFF; border: 1px solid #E2ECF7; font-size: 14px; font-weight: 600">
+        <span aria-hidden="true" style="width: 32px; height: 32px; border-radius: 50%; background: #EAF4FD; color: #0F5FAF; display: flex; align-items: center; justify-content: center; font-size: 14px; font-weight: 700">J</span>
+        Jerry
+      </span>
+      <a href="Login.dc.html" style="height: 44px; padding: 0 16px; display: inline-flex; align-items: center; gap: 8px; border: 1px solid #D6E4F3; background: #FFFFFF; color: #14243A; border-radius: 12px; font-size: 14px; font-weight: 500; text-decoration: none">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M15 4h3a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2h-3"></path><path d="M10 16l-4-4 4-4"></path><path d="M6 12h10"></path></svg>
+        退出
+      </a>
+    </div>
+  </header>
+
+  <!-- 标题行 -->
+  <div style="display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 12px">
+    <div style="display: flex; flex-direction: column; gap: 4px">
+      <h2 style="margin: 0; font-size: 22px; font-weight: 700">我的对局</h2>
+      <p style="margin: 0; font-size: 14px; color: #52657D">共 4 局，最近下的在前面。点一局接着下，或回看。</p>
+    </div>
+    <a href="Main.dc.html" style="height: 44px; padding: 0 18px; display: inline-flex; align-items: center; gap: 8px; background: #1474D0; color: #FFFFFF; border-radius: 12px; font-size: 14px; font-weight: 600; text-decoration: none">
+      <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>
+      新局
+    </a>
+  </div>
+
+  <!-- 对局卡片 -->
+  <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 24px">
+    <sc-for list="{{ games }}" as="g" hint-placeholder-count="4">
+      <a href="Main.dc.html" aria-label="{{ g.aria }}" style="display: flex; flex-direction: column; gap: 14px; padding: 16px 16px 18px; background: #FFFFFF; border: 1px solid #E2ECF7; border-radius: 20px; box-shadow: 0 1px 2px rgba(20,50,90,0.04), 0 10px 30px rgba(20,50,90,0.06); color: #14243A; text-decoration: none">
+        <div aria-hidden="true" style="width: 100%; aspect-ratio: 1 / 1; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr)); border-radius: 12px; overflow: hidden; box-shadow: 0 0 0 1px #D2E4F6">
+          <sc-for list="{{ g.squares }}" as="sq" hint-placeholder-count="64">
+            <span style="display: flex; align-items: center; justify-content: center; background: {{ sq.bg }}">
+              <sc-if value="{{ sq.hasPiece }}" hint-placeholder-val="{{ false }}">
+                <img src="{{ sq.img }}" alt="" style="width: 90%; height: 90%; display: block">
+              </sc-if>
+            </span>
+          </sc-for>
+        </div>
+        <div style="display: flex; flex-direction: column; gap: 8px; padding: 0 2px">
+          <span style="align-self: flex-start; display: inline-flex; align-items: center; gap: 6px; height: 26px; padding: 0 10px; border-radius: 999px; font-size: 12px; font-weight: 600; background: {{ g.chipBg }}; color: {{ g.chipFg }}">
+            <span style="width: 6px; height: 6px; border-radius: 50%; background: {{ g.chipDot }}"></span>
+            {{ g.status }}
+          </span>
+          <span style="font-size: 16px; font-weight: 700">{{ g.started }}</span>
+          <span style="font-size: 13px; color: #52657D">{{ g.meta }}</span>
+        </div>
+        <span style="margin-top: auto; padding: 0 2px; display: flex; align-items: center; gap: 6px; font-size: 14px; font-weight: 600; color: #0F5FAF">
+          {{ g.action }}
+          <svg aria-hidden="true" width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="m13 6 6 6-6 6"></path></svg>
+        </span>
+      </a>
+    </sc-for>
+  </div>
+
+  <p style="margin: 0; font-size: 13px; color: #6A7C92">还没走过一步的对局不列在这里。</p>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":1440,"height":900}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const IMG = {
+      wk: '/_blob/f9e1c345f73928e657aacd8e721831b8', wq: '/_blob/3da45cd3cb5c74090557eb7cec753183',
+      wr: '/_blob/a2adcae15171bc75d4524e83e8b8c217', wb: '/_blob/9124cadcf9623d9289d72d49e4d406be',
+      wn: '/_blob/bc8a7ce19e7978d0a453bdd75de04f61', wp: '/_blob/2fc3ef91505483be736762032cd7492c',
+      bk: '/_blob/761dc82e1cbbce836d12708fa3a98a9f', bq: '/_blob/263a85ff2acdc4d6b9629df5ab3f6b79',
+      br: '/_blob/09418e6c39b89cfadcb7d4d1aafc214f', bb: '/_blob/01b14e95f62421d85366480c342b9971',
+      bn: '/_blob/932088e9fc1431cae2b25563b0977025', bp: '/_blob/c619f12300e41cb139c34a71e56992f7',
+    };
+    const FILES = 'abcdefgh';
+    const board = (rows, last) => {
+      const out = [];
+      for (let r = 0; r < 8; r++) {
+        for (let c = 0; c < 8; c++) {
+          const ch = rows[r][c];
+          const name = FILES[c] + (8 - r);
+          const light = (r + c) % 2 === 0;
+          const hl = last.indexOf(name) !== -1;
+          const empty = ch === '.';
+          const white = !empty && ch === ch.toUpperCase();
+          out.push({
+            bg: hl ? (light ? '#FBEFA6' : '#EFD877') : (light ? '#EEF6FD' : '#9CC8EE'),
+            hasPiece: !empty,
+            img: empty ? '' : IMG[(white ? 'w' : 'b') + ch.toLowerCase()],
+          });
+        }
+      }
+      return out;
+    };
+    const STATUS = {
+      turn: { label: '进行中 · 轮到你走', bg: '#EAF4FD', fg: '#0F5FAF', dot: '#1474D0', action: '继续下' },
+      paused: { label: '黑方暂停 · 等重试', bg: '#FFF4DC', fg: '#7A4A00', dot: '#D98A00', action: '继续下' },
+      won: { label: '你赢了 · 将死', bg: '#E7F6EE', fg: '#1D6B47', dot: '#2E9B64', action: '回看' },
+      draw: { label: '和棋', bg: '#F1F3F6', fg: '#3E5168', dot: '#8696A8', action: '回看' },
+    };
+    const make = (g) => {
+      const s = STATUS[g.status];
+      return {
+        squares: board(g.rows, g.last),
+        status: s.label, chipBg: s.bg, chipFg: s.fg, chipDot: s.dot, action: s.action,
+        started: g.started, meta: g.meta,
+        aria: g.started + '，' + s.label + '，' + g.meta,
+      };
+    };
+    // 第一局是 Jerry 云端真实的那局；后三局是示意数据，用来展示不同状态
+    const games = [
+      { status: 'paused', started: '12月2日 13:17 开始', meta: '11 回合 · 聊了 5 次 · 今天 15:47 更新',
+        rows: ['.rb.kb.r', 'pp..pppp', '..n.....', '..QP....', '.....P..', '........', 'PPP...PP', 'RN..KBNR'], last: ['b5', 'c5'] },
+      { status: 'turn', started: '12月2日 11:40 开始', meta: '3 回合 · 还没聊 · 今天 11:52 更新',
+        rows: ['r.bqk.nr', 'pppp.ppp', '..n.....', '..b.p...', '..B.P...', '.....N..', 'PPPP.PPP', 'RNBQK..R'], last: ['f8', 'c5'] },
+      { status: 'won', started: '12月1日 21:05 开始', meta: '4 回合 · 聊了 2 次 · 昨天 21:20 更新',
+        rows: ['r.bqkb.r', 'pppp.Qpp', '..n..n..', '....p...', '..B.P...', '........', 'PPPP.PPP', 'RNB.K.NR'], last: ['h5', 'f7'] },
+      { status: 'draw', started: '11月30日 20:12 开始', meta: '41 回合 · 聊了 9 次 · 11月30日 21:48 更新',
+        rows: ['........', '........', '....k...', '........', '........', '....K...', '........', '........'], last: ['d7', 'e6'] },
+    ];
+    return { games: games.map(make) };
+  }
+}
+</script>
+</body>
+</html>

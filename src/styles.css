@@ -619,3 +619,343 @@ button.primary:hover:not(:disabled),
     padding: 16px;
   }
 }
+
+/* ---------- 登录、我的对局（见 DESIGN.md 分支十） ---------- */
+
+/* 顶栏：返回「我的对局」、当前用户 */
+button.back-link {
+  height: auto;
+  padding: 0;
+  margin-bottom: 6px;
+  border: 0;
+  background: none;
+  gap: 4px;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent-strong);
+}
+
+button.back-link:hover:not(:disabled) {
+  background: none;
+  text-decoration: underline;
+}
+
+button.back-link svg {
+  width: 15px;
+  height: 15px;
+}
+
+.topbar-divider {
+  width: 1px;
+  height: 28px;
+  margin: 0 4px;
+  background: var(--line-strong);
+}
+
+.user-chip {
+  height: 44px;
+  padding: 0 14px 0 6px;
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--panel);
+  font-size: 14px;
+  font-weight: 600;
+}
+
+.user-avatar {
+  width: 32px;
+  height: 32px;
+  border-radius: 50%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 14px;
+  font-weight: 700;
+}
+
+/* 登录页 */
+.login-page {
+  min-height: 100vh;
+  padding: 40px 20px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.login-card {
+  width: 100%;
+  max-width: 420px;
+  margin: 0;
+  padding: 40px 36px 36px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 24px;
+  box-shadow: 0 1px 2px rgba(20, 50, 90, 0.04), 0 16px 40px rgba(20, 50, 90, 0.08);
+}
+
+.login-pieces {
+  display: flex;
+  justify-content: center;
+  gap: 2px;
+}
+
+.login-pieces img {
+  width: 44px;
+  height: 44px;
+}
+
+.login-pieces img.login-king {
+  width: 52px;
+  height: 52px;
+  margin-top: -8px;
+}
+
+.login-title {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  text-align: center;
+}
+
+.login-title h1 {
+  margin: 0;
+  font-size: 24px;
+  font-weight: 700;
+  letter-spacing: 0.5px;
+}
+
+.login-title p {
+  margin: 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.field label {
+  font-size: 13px;
+  font-weight: 600;
+  color: #3E5168;
+}
+
+.field input {
+  height: 48px;
+  padding: 0 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: #FAFCFF;
+  color: var(--ink);
+  font-size: 15px;
+}
+
+.field input:focus {
+  outline: 2px solid var(--accent);
+  outline-offset: 0;
+  border-color: transparent;
+  background: #FFFFFF;
+}
+
+.field input[aria-invalid='true'] {
+  border-color: #E5A9A5;
+}
+
+.field-error {
+  margin: 0;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 13px;
+  color: var(--danger-ink);
+}
+
+.field-error svg {
+  width: 15px;
+  height: 15px;
+  flex-shrink: 0;
+}
+
+button.login-submit {
+  height: 48px;
+  border-radius: 14px;
+  font-size: 15px;
+}
+
+/* 我的对局 */
+.games-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: 12px;
+}
+
+.games-head h2 {
+  margin: 0;
+  font-size: 22px;
+  font-weight: 700;
+}
+
+.games-head p {
+  margin: 4px 0 0;
+  font-size: 14px;
+  color: var(--muted);
+}
+
+.page-note {
+  margin: 0;
+  font-size: 13px;
+  color: var(--faint);
+}
+
+.empty-games {
+  padding: 48px 24px;
+  border: 1px dashed #C6D7EA;
+  border-radius: 20px;
+  background: var(--panel);
+  text-align: center;
+  color: var(--muted);
+  font-size: 15px;
+}
+
+.empty-games p {
+  margin: 0;
+}
+
+.game-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 24px;
+}
+
+/* 整张卡片是一个按钮 */
+button.game-card {
+  height: auto;
+  padding: 16px 16px 18px;
+  display: flex;
+  flex-direction: column;
+  align-items: stretch;
+  justify-content: flex-start;
+  gap: 14px;
+  text-align: left;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: var(--card-shadow);
+  font-weight: 400;
+}
+
+button.game-card:hover:not(:disabled) {
+  background: var(--panel);
+  border-color: #B9D6F2;
+  box-shadow: 0 1px 2px rgba(20, 50, 90, 0.06), 0 14px 34px rgba(20, 50, 90, 0.1);
+}
+
+.mini-board {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-rows: repeat(8, minmax(0, 1fr));
+  border-radius: 12px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px #D2E4F6;
+}
+
+.mini-sq {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.mini-sq.light { background: #EEF6FD; }
+.mini-sq.dark { background: #9CC8EE; }
+.mini-sq.last-light { background: #FBEFA6; }
+.mini-sq.last-dark { background: #EFD877; }
+
+.mini-sq img {
+  width: 90%;
+  height: 90%;
+  display: block;
+}
+
+.game-card-body {
+  padding: 0 2px;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.status-chip {
+  align-self: flex-start;
+  height: 26px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border-radius: 999px;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+.status-chip::before {
+  content: '';
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: currentColor;
+}
+
+.status-chip.turn { background: #EAF4FD; color: #0F5FAF; }
+.status-chip.paused { background: #FFF4DC; color: #7A4A00; }
+.status-chip.won { background: #E7F6EE; color: #1D6B47; }
+.status-chip.lost,
+.status-chip.draw { background: #F1F3F6; color: #3E5168; }
+
+.game-card-title {
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--ink);
+}
+
+.game-card-meta {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.game-card-action {
+  margin-top: auto;
+  padding: 0 2px;
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--accent-strong);
+}
+
+.game-card-action svg {
+  width: 16px;
+  height: 16px;
+}
+
+@media (max-width: 760px) {
+  .login-card {
+    padding: 32px 22px 26px;
+  }
+
+  .topbar-divider {
+    display: none;
+  }
+}
