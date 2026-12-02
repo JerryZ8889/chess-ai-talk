@@ -5,7 +5,6 @@ import ChatPanel from './components/ChatPanel.jsx'
 import {
   ROOT_ID,
   addNode,
-  buildActiveGame,
   createInitialState,
   getActiveNodes,
   getUndoTargetId,
@@ -25,14 +24,6 @@ const MODEL_LABELS = {
   'openai/gpt-oss-120b': 'GPT-OSS 120B',
   'qwen/qwen3.8-27b': 'Qwen 3.8 27B'
 }
-const CLOUD_LABELS = {
-  loading: '读取云端…',
-  saving: '正在保存…',
-  saved: '已保存到云端',
-  new: '新对局，等待第一步',
-  offline: '云端未连接，暂存在本机'
-}
-
 function createGameId() {
   if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID()
   return `g_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
@@ -86,8 +77,6 @@ export default function App() {
   )
   const [state, setState] = useState(() => (readUrlGameId() ? createInitialState() : loadState(STORAGE_KEY)))
   const [cloudReady, setCloudReady] = useState(false)
-  const [cloudStatus, setCloudStatus] = useState('loading')
-  const [copied, setCopied] = useState(false)
   const [selectedSquare, setSelectedSquare] = useState(null)
   const [dragSource, setDragSource] = useState(null)
   const [promotion, setPromotion] = useState(null)
@@ -139,7 +128,6 @@ export default function App() {
 
     let cancelled = false
     setCloudReady(false)
-    setCloudStatus('loading')
 
     fetch(`/api/game/${encodeURIComponent(gameId)}`)
       .then(async (response) => {
@@ -152,11 +140,8 @@ export default function App() {
         if (cancelled) return
         const normalized = remoteState ? normalizeState(remoteState) : null
         if (normalized) setState(normalized)
-        setCloudStatus(normalized ? 'saved' : 'new')
       })
-      .catch(() => {
-        if (!cancelled) setCloudStatus('offline')
-      })
+      .catch(() => {})
       .finally(() => {
         if (!cancelled) setCloudReady(true)
       })
@@ -168,19 +153,12 @@ export default function App() {
 
   useEffect(() => {
     if (!cloudReady) return undefined
-    setCloudStatus('saving')
-    const timer = setTimeout(async () => {
-      try {
-        const response = await fetch('/api/game', {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ id: gameId, state })
-        })
-        if (!response.ok) throw new Error('保存失败')
-        setCloudStatus('saved')
-      } catch {
-        setCloudStatus('offline')
-      }
+    const timer = setTimeout(() => {
+      fetch('/api/game', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ id: gameId, state })
+      }).catch(() => {})
     }, 400)
     return () => clearTimeout(timer)
   }, [state, gameId, cloudReady])
@@ -374,34 +352,10 @@ export default function App() {
     setGameId(createGameId())
     setState(createInitialState())
     setCloudReady(false)
-    setCloudStatus('loading')
     setSelectedSquare(null)
     setDragSource(null)
     setPromotion(null)
     setError('')
-  }
-
-  async function handleCopyLink() {
-    const url = new URL(window.location.href)
-    url.searchParams.set('game', gameId)
-    try {
-      await navigator.clipboard.writeText(url.toString())
-      setCopied(true)
-      setTimeout(() => setCopied(false), 1600)
-    } catch {
-      setError('复制失败，请手动复制地址栏里的链接。')
-    }
-  }
-
-  function handleExport() {
-    const pgn = buildActiveGame(Chess, state).pgn()
-    const blob = new Blob([pgn], { type: 'text/plain;charset=utf-8' })
-    const url = URL.createObjectURL(blob)
-    const link = document.createElement('a')
-    link.href = url
-    link.download = 'chess-game.pgn'
-    link.click()
-    URL.revokeObjectURL(url)
   }
 
   async function handleSend(question) {
@@ -492,8 +446,8 @@ export default function App() {
   const needsAI = !thinking && !gameOver && game.turn() === 'b'
 
   let statusText = '轮到你走'
-  if (thinking) statusText = 'AI 正在思考…'
-  else if (needsAI) statusText = 'AI 暂停：额度用完或出错了，点「重试 AI」'
+  if (thinking) statusText = '黑方正在思考…'
+  else if (needsAI) statusText = '黑方暂停：额度用完或出错了，点「重试 AI」'
   else if (game.isCheckmate()) statusText = game.turn() === 'w' ? '你被将死了' : '你将死了 AI'
   else if (game.isStalemate()) statusText = '逼和，棋局结束'
   else if (game.isDraw()) statusText = '和棋'
@@ -504,10 +458,9 @@ export default function App() {
       <header className="topbar">
         <div>
           <h1>国际象棋 · 边下边聊</h1>
-          <p>你执白先走，AI 执黑。想问哪一步，就点哪一步。</p>
+          <p>你执白先走，AI 执黑。一边下棋，一边讨论。</p>
         </div>
         <div className="top-actions">
-          <span className={`cloud-state cloud-${cloudStatus}`}>{CLOUD_LABELS[cloudStatus]}</span>
           {needsAI && (
             <button type="button" onClick={() => runAI(state)} disabled={sending}>
               重试 AI
@@ -518,12 +471,6 @@ export default function App() {
           </button>
           <button type="button" onClick={handleNewGame} disabled={thinking || sending}>
             新局
-          </button>
-          <button type="button" onClick={handleCopyLink}>
-            {copied ? '链接已复制' : '复制对局链接'}
-          </button>
-          <button type="button" onClick={handleExport}>
-            导出棋谱
           </button>
         </div>
       </header>

@@ -203,17 +203,19 @@ function mockMove(legalMoves) {
 function mockChat({ question, focusStep }) {
   const q = String(question || '').trim()
   if (/下一步|怎么走|建议|走什么|该走/.test(q)) {
-    return '现在轮到你走。可以先看三件事：王安不安全、有没有子被牵制、中心格能不能争一下。想让我细看某一手，就点右边棋步记录里的那一步再问。'
+    return '轮到你走了。我倒是想看看你会不会先把中心占住；我自己接下来打算把王前那点隐患补一补，你走完我再想怎么应对。'
   }
   if (focusStep) {
-    const side = focusStep.color === 'w' ? '白方' : '黑方'
+    const mine = focusStep.color === 'b'
     const status = focusStep.status === 'withdrawn'
-      ? '（这步后来被悔棋撤掉了，属于已撤回的变化）'
+      ? '（这步后来被悔棋撤掉了，不在当前主线了）'
       : ''
     const reason = focusStep.privateNote || '当时主要是保持局面平衡，不急着把弱点暴露出来。'
-    return `第 ${focusStep.moveNumber} 回合${side}走 ${focusStep.san}${status}。我当时考虑的是：${reason} 如果你问的是另一回合，点一下棋步记录里那一步再问就行。`
+    return mine
+      ? `第 ${focusStep.moveNumber} 回合那步是我走的${status}。我当时想的是：${reason} 你要是问的是另一回合，点棋步记录里那一步再问我。`
+      : `第 ${focusStep.moveNumber} 回合你走的那步${status}。我当时看着，感觉你是在想法把子力往中心靠，我就打算先稳住，再看机会。`
   }
-  return '还没有可以讨论的具体着法。你先走一步，或者点棋步记录里的某一步再问我。'
+  return '还没有具体哪一步可聊。你先走一步，或者点棋步记录里的某一步问我。'
 }
 
 app.post('/api/move', async (req, res) => {
@@ -248,7 +250,7 @@ app.post('/api/move', async (req, res) => {
         const messages = [
           {
             role: 'system',
-            content: '你是国际象棋对弈者。你只能从用户给出的合法着法清单里选一步。只输出一个 JSON 对象，格式为 {"move":"UCI着法","note":"中文私有理由，不超过50字"}，不要输出其他文字。note 里描述走子必须用中文口语，禁止 Nxd2、Bxd2 之类棋谱缩写：写成「马走到 d2，吃掉小兵」这样，先说棋子中文名，再说格子，若吃了子要说清吃掉的是什么；不要用 Markdown 加粗标记。'
+            content: '你是国际象棋棋手，这一局你执黑，对手是用户（白方）；你们正在一边下棋一边聊天。你只能从用户给出的合法着法清单里选一步。只输出一个 JSON 对象，格式为 {"move":"UCI着法","note":"中文私有理由，不超过50字"}，不要输出其他文字。note 是你自己怎么想的，用第一人称「我」，例如「我走兵到 e4，先占中心，再防住他后面的斜线」。描述走子必须用中文口语，禁止 Nxd2、Bxd2 之类棋谱缩写：写成「马走到 d2，吃掉小兵」这样，先说棋子中文名，再说格子，若吃了子要说清吃掉的是什么；不要用 Markdown 加粗标记。'
           },
           {
             role: 'user',
@@ -344,7 +346,7 @@ app.post('/api/chat', async (req, res) => {
 
     const sideLabel = (color) => (color === 'w' ? '白方' : '黑方')
     const focusText = focusStep
-      ? `用户正在讨论：第 ${focusStep.moveNumber} 回合${sideLabel(focusStep.color)} ${focusStep.san}。走前局面：${focusStep.fenBefore}。走后局面：${focusStep.fenAfter}。我当时写下的私有理由：${focusStep.privateNote || '（无）'}。这步的状态：${focusStep.status === 'withdrawn' ? '已撤回的变化' : '当前主线'}。围绕这步已有的问答：${JSON.stringify(focusStep.qa || [])}`
+      ? `用户在问你：第 ${focusStep.moveNumber} 回合${sideLabel(focusStep.color)} ${focusStep.san}。走前局面：${focusStep.fenBefore}。走后局面：${focusStep.fenAfter}。${focusStep.color === 'b' ? '你当时写下的私有理由' : '你当时看到这步时的想法'}：${focusStep.privateNote || '（无）'}。这步的状态：${focusStep.status === 'withdrawn' ? '已撤回的变化' : '当前主线'}。围绕这步已有的问答：${JSON.stringify(focusStep.qa || [])}`
       : '用户没有点选具体某一步，默认讨论当前最新局面。'
 
     const activeText = Array.isArray(activeLine) ? activeLine.join(' ') : '（开局）'
@@ -352,13 +354,13 @@ app.post('/api/chat', async (req, res) => {
       ? withdrawn.join('；')
       : '（无）'
     const historyText = Array.isArray(history)
-      ? history.slice(-8).map((m) => `${m.role === 'user' ? '用户' : 'AI'}：${m.text}`).join('\n')
+      ? history.slice(-8).map((m) => `${m.role === 'user' ? '用户（白方）' : '我（黑方，之前说过）'}：${m.text}`).join('\n')
       : '（无）'
 
     const messages = [
       {
         role: 'system',
-        content: '你是国际象棋陪练。只有用户主动提问时才回答，不要主动开口。回答用中文、简洁、引用具体棋步。描述任何一步时禁止使用 Nxd2、Bxd2、Qxd2、Nxf4 这类国际棋谱缩写，也禁止 O-O 这类符号，一律写成中文口语：「马走到 d2，吃掉小兵」——先说棋子的中文名（王、后、车、象、马、兵），再说走到哪个格子（保留 a-h 与 1-8 的坐标），如果这步吃了子，必须对比走前走后局面说清楚吃掉的是什么棋子；没吃子就不提。不要写「那格的棋子」这种含糊说法。不要用 Markdown 加粗标记（**）。如果用户问「下一步走什么好」，只给建议，不替用户落子。如果用户问的是已撤回的变化，要明确说那步已经不在当前主线。'
+        content: '你是一名国际象棋棋手，这一局你执黑，用户执白；你们正在一边下棋一边聊天。必须用第一人称「我」说话：讲你当时为什么这么走、接下来打算怎么走，也可以说说用户那步棋给你什么感觉、你准备怎么应对。不要像解说员、教练或第三方那样客观分析棋面，不要说「黑方认为」「白方这步的意图是」这类旁观口吻。说到自己的棋用「我当时……」，说到用户的棋用「你刚才那步……」。只有用户主动提问时才回答，不要主动开口。回答用中文、简洁、引用具体棋步。描述任何一步时禁止使用 Nxd2、Bxd2、Qxd2、Nxf4 这类国际棋谱缩写，也禁止 O-O 这类符号，一律写成中文口语：「马走到 d2，吃掉小兵」——先说棋子的中文名（王、后、车、象、马、兵），再说走到哪个格子（保留 a-h 与 1-8 的坐标），如果这步吃了子，必须对比走前走后局面说清楚吃掉的是什么棋子；没吃子就不提。不要写「那格的棋子」这种含糊说法。不要用 Markdown 加粗标记（**）。如果用户问「下一步走什么好」，只给建议，不替用户落子。如果用户问的是已撤回的变化，要明确说那步已经不在当前主线。'
       },
       {
         role: 'user',

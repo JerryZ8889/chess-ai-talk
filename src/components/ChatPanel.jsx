@@ -104,8 +104,8 @@ export default function ChatPanel({
     <section className="chat-panel">
       <div className="chat-title">
         <div>
-          <h2>和 AI 讨论</h2>
-          <p>你问，它才答。点棋步可以指定要聊哪一手。</p>
+          <h2>边下边聊</h2>
+          <p>你问，我才答。想细聊哪一手，点棋步记录里那一步。</p>
         </div>
         <div className="chat-tools">
           <label className="model-switch" title="走棋和对话都使用这个模型">
@@ -159,14 +159,14 @@ export default function ChatPanel({
             }}
             className={`message ${message.role}`}
           >
-            <div className="message-role">{message.role === 'user' ? '你' : 'AI'}</div>
+            <div className="message-role">{message.role === 'user' ? '你（白方）' : '黑方'}</div>
             <div className="message-bubble"><MessageText text={message.text} /></div>
             {message.source === 'mock' && message.role === 'ai' && (
               <div className="message-source">演示回答</div>
             )}
           </div>
         ))}
-        {sending && <div className="message ai"><div className="message-bubble thinking">AI 正在想…</div></div>}
+        {sending && <div className="message ai"><div className="message-bubble thinking">黑方在想…</div></div>}
       </div>
 
       <form className="chat-input" onSubmit={submit}>
@@ -176,7 +176,7 @@ export default function ChatPanel({
           value={text}
           onChange={(event) => setText(event.target.value)}
           onKeyDown={handleKeyDown}
-          placeholder="问刚才那步，或问下一步怎么走…"
+          placeholder="问我刚才那步，或问我下一步怎么走…"
           title="Enter 发送，Shift+Enter 换行"
           disabled={sending}
         />
