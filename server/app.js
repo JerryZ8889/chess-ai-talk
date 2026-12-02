@@ -100,7 +100,8 @@ async function callLLM(messages, model = DEFAULT_MODEL) {
       model: chosenModel,
       messages,
       temperature: 0.7,
-      max_tokens: 4000
+      max_tokens: 4000,
+      reasoning_effort: 'low'
     })
   })
   const raw = await response.text()
@@ -129,14 +130,19 @@ async function callLLM(messages, model = DEFAULT_MODEL) {
     throw new Error('模型服务返回的内容无法解析')
   }
   const content = data?.choices?.[0]?.message?.content
-  if (!content) throw new Error('模型没有返回内容')
+  if (!content) {
+    const empty = new Error('模型没有返回内容')
+    empty.retryable = true
+    throw empty
+  }
   return String(content)
 }
 
 async function callWithFallback(messages, preferredModel) {
   const first = ALLOWED_MODELS.includes(preferredModel) ? preferredModel : DEFAULT_MODEL
   const order = [first, ...ALLOWED_MODELS.filter((id) => id !== first)]
-  let quotaError = null
+  const errors = []
+  let firstReason = 'quota'
 
   for (const model of order) {
     try {
@@ -144,19 +150,28 @@ async function callWithFallback(messages, preferredModel) {
       return {
         text,
         model,
-        switchedFrom: model === first ? null : first
+        switchedFrom: model === first ? null : first,
+        switchReason: firstReason
       }
     } catch (error) {
-      if (!error.quota) throw error
-      quotaError = error
+      // 额度/限流、以及空回答都算可切换；其他错误直接抛出
+      if (!error.quota && !error.retryable) throw error
+      errors.push(error)
+      if (errors.length === 1) firstReason = error.quota ? 'quota' : 'empty'
     }
   }
 
-  const exhausted = new Error('两个模型都暂时不可用（额度或限流）')
-  exhausted.quota = true
-  exhausted.bothExhausted = true
-  exhausted.detail = quotaError?.message || ''
-  throw exhausted
+  // 两个都失败：只有全是额度问题时才弹「额度用完」；否则按普通错误处理
+  if (errors.every((error) => error.quota)) {
+    const exhausted = new Error('两个模型都暂时不可用（额度或限流）')
+    exhausted.quota = true
+    exhausted.bothExhausted = true
+    exhausted.detail = errors[0]?.message || ''
+    throw exhausted
+  }
+  const failed = new Error(errors[0]?.message || '两个模型都没有返回内容')
+  failed.retryable = true
+  throw failed
 }
 
 function mockMove(legalMoves) {
@@ -247,7 +262,7 @@ app.post('/api/move', async (req, res) => {
             switchNotice = {
               from: completion.switchedFrom,
               to: completion.model,
-              reason: 'quota'
+              reason: completion.switchReason || 'quota'
             }
           }
           const parsed = extractJson(completion.text)
@@ -358,7 +373,7 @@ app.post('/api/chat', async (req, res) => {
         source: 'llm',
         model: completion.model,
         switchNotice: completion.switchedFrom
-          ? { from: completion.switchedFrom, to: completion.model, reason: 'quota' }
+          ? { from: completion.switchedFrom, to: completion.model, reason: completion.switchReason || 'quota' }
           : null
       })
     } catch (error) {

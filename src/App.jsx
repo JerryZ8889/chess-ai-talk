@@ -606,7 +606,7 @@ export default function App() {
             <h3>{notice.type === 'switched' ? '模型已自动切换' : '两个模型都暂时不可用'}</h3>
             <p>
               {notice.type === 'switched'
-                ? `${MODEL_LABELS[notice.from] || notice.from} 额度用完或暂时限流，已自动切换到 ${MODEL_LABELS[notice.to] || notice.to}。${notice.context === 'chat' ? '刚才的问题已用新模型重新回答。' : '刚才那步已用新模型重新计算。'}`
+                ? `${MODEL_LABELS[notice.from] || notice.from} ${notice.reason === 'empty' ? '这次没有给出结果' : '额度用完或暂时限流'}，已自动切换到 ${MODEL_LABELS[notice.to] || notice.to}。${notice.context === 'chat' ? '刚才的问题已用新模型重新回答。' : '刚才那步已用新模型重新计算。'}`
                 : '两个模型都没额度或都在限流。这次没有代替你走棋，也没有编造回答；请检查 Groq 账号额度，恢复后点「重试 AI」或重新提问。'}
             </p>
             <button type="button" onClick={() => setNotice(null)}>确定</button>
