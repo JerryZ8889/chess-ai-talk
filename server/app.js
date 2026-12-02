@@ -3,6 +3,7 @@ import express from 'express'
 import fs from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { createClient } from '@supabase/supabase-js'
 
 const app = express()
 const PORT = Number(process.env.PORT || 8787)
@@ -13,16 +14,67 @@ const DEFAULT_MODEL = ALLOWED_MODELS.includes(process.env.LLM_MODEL)
   ? process.env.LLM_MODEL
   : ALLOWED_MODELS[0]
 const MODE = LLM_API_KEY ? 'llm' : 'mock'
+const SUPABASE_URL = process.env.SUPABASE_URL || ''
+const SUPABASE_SERVICE_ROLE_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || ''
+const supabase = SUPABASE_URL && SUPABASE_SERVICE_ROLE_KEY
+  ? createClient(SUPABASE_URL, SUPABASE_SERVICE_ROLE_KEY, {
+      auth: { persistSession: false, autoRefreshToken: false }
+    })
+  : null
 
-app.use(express.json({ limit: '2mb' }))
+app.use(express.json({ limit: '6mb' }))
 
 app.get('/api/health', (_req, res) => {
   res.json({
     ok: true,
     mode: MODE,
     model: MODE === 'llm' ? DEFAULT_MODEL : null,
-    models: ALLOWED_MODELS
+    models: ALLOWED_MODELS,
+    cloud: supabase ? 'ready' : 'offline'
   })
+})
+
+function validGameId(id) {
+  return /^[A-Za-z0-9_-]{6,64}$/.test(String(id || ''))
+}
+
+app.get('/api/game/:id', async (req, res) => {
+  const id = String(req.params.id || '')
+  if (!validGameId(id)) return res.status(400).json({ error: '对局编号不合法' })
+  if (!supabase) return res.status(503).json({ error: '云端保存还没有配置好' })
+
+  try {
+    const { data, error } = await supabase
+      .from('games')
+      .select('state, updated_at')
+      .eq('id', id)
+      .maybeSingle()
+    if (error) throw error
+    if (!data) return res.status(404).json({ error: '找不到这局棋' })
+    res.json({ id, state: data.state, updatedAt: data.updated_at })
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : '读取云端对局失败' })
+  }
+})
+
+app.post('/api/game', async (req, res) => {
+  const { id, state } = req.body || {}
+  if (!validGameId(id)) return res.status(400).json({ error: '对局编号不合法' })
+  if (!state?.nodes?.root || !state.nodes[state.currentId]) {
+    return res.status(400).json({ error: '棋局内容不完整' })
+  }
+  if (!supabase) return res.status(503).json({ error: '云端保存还没有配置好' })
+
+  try {
+    const { error } = await supabase.from('games').upsert(
+      { id, state, updated_at: new Date().toISOString() },
+      { onConflict: 'id' }
+    )
+    if (error) throw error
+    res.json({ ok: true, id, savedAt: new Date().toISOString() })
+  } catch (error) {
+    res.status(500).json({ error: error instanceof Error ? error.message : '保存云端对局失败' })
+  }
 })
 
 function extractJson(text) {

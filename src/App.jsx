@@ -13,15 +13,34 @@ import {
   isNodeActive,
   loadState,
   makeNodeId,
+  normalizeState,
   stepLabel
 } from './lib/gameTree.js'
 
 const STORAGE_KEY = 'chess-ai-talk-state-v1'
+const GAME_STORAGE_KEY = 'chess-ai-talk-game-id'
 const MODEL_STORAGE_KEY = 'chess-ai-talk-model'
 const MODEL_OPTIONS = ['openai/gpt-oss-120b', 'qwen/qwen3.8-27b']
 const MODEL_LABELS = {
   'openai/gpt-oss-120b': 'GPT-OSS 120B',
   'qwen/qwen3.8-27b': 'Qwen 3.8 27B'
+}
+const CLOUD_LABELS = {
+  loading: '读取云端…',
+  saving: '正在保存…',
+  saved: '已保存到云端',
+  new: '新对局，等待第一步',
+  offline: '云端未连接，暂存在本机'
+}
+
+function createGameId() {
+  if (typeof crypto !== 'undefined' && crypto.randomUUID) return crypto.randomUUID()
+  return `g_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 10)}`
+}
+
+function readUrlGameId() {
+  const value = new URLSearchParams(window.location.search).get('game')
+  return value && /^[A-Za-z0-9_-]{6,64}$/.test(value) ? value : null
 }
 
 function serializeMoves(moves) {
@@ -62,7 +81,13 @@ function newStep({ parentId, move, fenBefore, fenAfter, ply, privateNote, source
 }
 
 export default function App() {
-  const [state, setState] = useState(() => loadState(STORAGE_KEY))
+  const [gameId, setGameId] = useState(
+    () => readUrlGameId() || localStorage.getItem(GAME_STORAGE_KEY) || createGameId()
+  )
+  const [state, setState] = useState(() => (readUrlGameId() ? createInitialState() : loadState(STORAGE_KEY)))
+  const [cloudReady, setCloudReady] = useState(false)
+  const [cloudStatus, setCloudStatus] = useState('loading')
+  const [copied, setCopied] = useState(false)
   const [selectedSquare, setSelectedSquare] = useState(null)
   const [dragSource, setDragSource] = useState(null)
   const [promotion, setPromotion] = useState(null)
@@ -105,6 +130,60 @@ export default function App() {
   useEffect(() => {
     localStorage.setItem(STORAGE_KEY, JSON.stringify(state))
   }, [state])
+
+  useEffect(() => {
+    localStorage.setItem(GAME_STORAGE_KEY, gameId)
+    const url = new URL(window.location.href)
+    url.searchParams.set('game', gameId)
+    window.history.replaceState({}, '', url.toString())
+
+    let cancelled = false
+    setCloudReady(false)
+    setCloudStatus('loading')
+
+    fetch(`/api/game/${encodeURIComponent(gameId)}`)
+      .then(async (response) => {
+        if (response.status === 404) return null
+        if (!response.ok) throw new Error('读取云端对局失败')
+        const data = await response.json()
+        return data.state
+      })
+      .then((remoteState) => {
+        if (cancelled) return
+        const normalized = remoteState ? normalizeState(remoteState) : null
+        if (normalized) setState(normalized)
+        setCloudStatus(normalized ? 'saved' : 'new')
+      })
+      .catch(() => {
+        if (!cancelled) setCloudStatus('offline')
+      })
+      .finally(() => {
+        if (!cancelled) setCloudReady(true)
+      })
+
+    return () => {
+      cancelled = true
+    }
+  }, [gameId])
+
+  useEffect(() => {
+    if (!cloudReady) return undefined
+    setCloudStatus('saving')
+    const timer = setTimeout(async () => {
+      try {
+        const response = await fetch('/api/game', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ id: gameId, state })
+        })
+        if (!response.ok) throw new Error('保存失败')
+        setCloudStatus('saved')
+      } catch {
+        setCloudStatus('offline')
+      }
+    }, 400)
+    return () => clearTimeout(timer)
+  }, [state, gameId, cloudReady])
 
   useEffect(() => {
     fetch('/api/health')
@@ -283,11 +362,26 @@ export default function App() {
 
   function handleNewGame() {
     if (thinking || sending) return
+    setGameId(createGameId())
     setState(createInitialState())
+    setCloudReady(false)
+    setCloudStatus('loading')
     setSelectedSquare(null)
     setDragSource(null)
     setPromotion(null)
     setError('')
+  }
+
+  async function handleCopyLink() {
+    const url = new URL(window.location.href)
+    url.searchParams.set('game', gameId)
+    try {
+      await navigator.clipboard.writeText(url.toString())
+      setCopied(true)
+      setTimeout(() => setCopied(false), 1600)
+    } catch {
+      setError('复制失败，请手动复制地址栏里的链接。')
+    }
   }
 
   function handleExport() {
@@ -392,11 +486,15 @@ export default function App() {
           <p>你执白先走，AI 执黑。想问哪一步，就点哪一步。</p>
         </div>
         <div className="top-actions">
+          <span className={`cloud-state cloud-${cloudStatus}`}>{CLOUD_LABELS[cloudStatus]}</span>
           <button type="button" onClick={handleUndo} disabled={thinking || sending || activeNodes.length === 0}>
             悔棋
           </button>
           <button type="button" onClick={handleNewGame} disabled={thinking || sending}>
             新局
+          </button>
+          <button type="button" onClick={handleCopyLink}>
+            {copied ? '链接已复制' : '复制对局链接'}
           </button>
           <button type="button" onClick={handleExport}>
             导出棋谱

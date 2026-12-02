@@ -46,3 +46,14 @@
 - 生产地址：https://chess-ai-talk.vercel.app。已连接 GitHub 仓库，推送 `main` 会自动触发新部署。
 - 验证：线上健康检查为 `mode: llm` 且列出两个模型；无头浏览器确认页面渲染出两个模型名和「轮到你走」；Qwen 和 GPT-OSS 的线上走子/对话接口都返回正常；再次扫描 git 跟踪文件，无密钥。
 - 注意：Vercel 项目里显示 Node.js 26.x；构建命令用 `npm run build`，输出目录由 `vercel.json` 指定为 `dist`。
+
+## 2026-12-02（接入 Supabase 云端保存）
+- 用户指出截图是 Supabase 而不是 Vercel：`jerry@kissho.school's Org` 是 Supabase 组织，之前被我误认成 Vercel 组织，所以那里一直是空的。已纠正。
+- 用户明确要「在 Supabase 里面建数据库，对话、棋局都保存下来」。
+- Supabase 命令行登录不能自动开浏览器，改用用户提供的 30 天全权限访问令牌登录。组织实际 ID 是 `qaekaymcrinvziibzimz`（跟截图 URL 里看到的 slug 略有不同，以接口返回为准）。
+- 建项目时第一次带了 `--size micro`，免费套餐不允许指定实例大小；去掉后成功。项目 ref `nlssybjijcshipltgwro`，区域东京，状态 ACTIVE_HEALTHY。
+- 数据库密码随机生成后只写进本地 `.env`，没打印、没进仓库。API 密钥里选 `service_role` 作为服务端密钥，写进本地 `.env` 和 Vercel 环境变量；Supabase 管理令牌本身不写进项目。
+- 建了一张 `games` 表：`id` 为主键，`state` 用 JSONB 存整局棋（含逐步问答和全部消息）。开启 RLS，但不开放匿名策略，服务端用 service_role 绕过。
+- 服务端新增 `GET/POST /api/game`：按对局编号读写；前端给每局生成编号并写进地址 `?game=...`，顶部显示保存状态，「新局」生成新编号。本地保存保留作离线兜底。
+- 验证：接口写入再读回完整 JSON；无头浏览器打开带对局编号的页面，显示「已保存到云端」且无脚本报错；测试数据已清理。
+- 注意：Supabase 命令行 `db push` 默认指向本地 Docker，必须加 `--remote` 才推送到线上项目。

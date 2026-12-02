@@ -64,7 +64,7 @@
 
 - 单页网页：Vite + React；棋盘用 react-chessboard；规则用 chess.js
 - 小后台：Node 服务，保管密钥、转发模型请求（当前为一次性返回，不是流式）
-- 浏览器负责棋盘、合法性校验、走子记录、悔棋和本地保存
+- 浏览器负责棋盘、合法性校验、走子记录、悔棋；本地保存作为离线兜底，正式保存走 Supabase 云端
 - 不使用 Stockfish 一类的棋力引擎
 - 模型服务用 Groq 兼容接口；保留两个模型：`openai/gpt-oss-120b` 和 `qwen/qwen3.8-27b`，在对话框里切换，切换后走棋和对话都跟着变
 - 单次回答长度上限设为 4000 tokens；GPT-OSS 的内部推理也占这个额度，太小会导致正文为空
@@ -73,6 +73,15 @@
 - 已发布为公开链接：https://chess-ai-talk.vercel.app，部署在 Vercel 组织 `KISSHO K K`
 - GitHub 仓库：https://github.com/JerryZ8889/chess-ai-talk（公开，不含密钥）；已连接 Vercel，推送到 `main` 会自动部署
 - 密钥只放在 Vercel 环境变量里（`LLM_API_KEY`、`LLM_BASE_URL`、`LLM_MODEL`），不进 GitHub、不进网页
+
+## 分支八：云端保存（新增）
+
+- 在 Supabase 组织 `jerry@kissho.school's Org` 下建了项目 `chess-ai-talk`（东京区域），用一张 `games` 表保存整局棋
+- 每一行就是一局：棋局树、当前位置、讨论焦点、每一步问答、全部对话消息，都作为一个 JSON 整体存进去
+- 每个对局有一个编号，页面地址带 `?game=<编号>`；复制这个链接就能在另一台设备接着下、接着聊
+- 服务端用 Supabase 的 service_role 密钥读写，密钥只放在 Vercel 环境变量，不进仓库、不进网页
+- 浏览器本地保存继续保留：云端没连上时先存本机，连上后再同步；页面顶部会显示保存状态
+- 「新局」会生成新的对局编号和云端记录，旧记录不会被覆盖
 
 ## 风险与边界
 
@@ -92,3 +101,4 @@
 - 两个模型都保留，默认 `openai/gpt-oss-120b`，可在对话框切换
 - 单模型额度耗尽时自动切到另一个模型并弹窗，当前请求用新模型重跑
 - 代码托管在公开 GitHub 仓库，Vercel 部署在用户的组织下，密钥只进 Vercel 环境变量
+- 棋局和对话保存在 Supabase 云端，对局链接是恢复入口；本地保存只作兜底

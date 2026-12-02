@@ -116,20 +116,21 @@ export function buildActiveGame(Chess, state) {
   return game
 }
 
+export function normalizeState(parsed) {
+  if (!parsed?.nodes?.[ROOT_ID] || !parsed.nodes[parsed.currentId]) return null
+  return {
+    nodes: parsed.nodes,
+    currentId: parsed.currentId,
+    focusId: parsed.nodes[parsed.focusId] ? parsed.focusId : parsed.currentId,
+    messages: Array.isArray(parsed.messages) ? parsed.messages : []
+  }
+}
+
 export function loadState(storageKey) {
   try {
     const raw = localStorage.getItem(storageKey)
     if (!raw) return createInitialState()
-    const parsed = JSON.parse(raw)
-    if (!parsed?.nodes?.[ROOT_ID] || !parsed.nodes[parsed.currentId]) {
-      return createInitialState()
-    }
-    return {
-      nodes: parsed.nodes,
-      currentId: parsed.currentId,
-      focusId: parsed.nodes[parsed.focusId] ? parsed.focusId : parsed.currentId,
-      messages: Array.isArray(parsed.messages) ? parsed.messages : []
-    }
+    return normalizeState(JSON.parse(raw)) || createInitialState()
   } catch {
     return createInitialState()
   }

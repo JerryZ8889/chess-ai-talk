@@ -77,6 +77,32 @@ button:disabled {
   display: flex;
   gap: 8px;
   flex-wrap: wrap;
+  align-items: center;
+}
+
+.cloud-state {
+  font-size: 12px;
+  padding: 4px 9px;
+  border-radius: 999px;
+  background: #eef2f7;
+  color: #5c6675;
+  white-space: nowrap;
+}
+
+.cloud-saved {
+  background: #e7f5ed;
+  color: #237a4b;
+}
+
+.cloud-saving,
+.cloud-loading {
+  background: #fff3d9;
+  color: #8a5a00;
+}
+
+.cloud-offline {
+  background: #fdecea;
+  color: #b42318;
 }
 
 .error-banner {
