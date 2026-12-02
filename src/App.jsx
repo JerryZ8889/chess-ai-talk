@@ -360,6 +360,7 @@ export default function App() {
       moveNumber: node.moveNumber,
       color: node.color,
       san: node.san,
+      fenBefore: node.fenBefore || '',
       privateNote: node.privateNote || ''
     })
 

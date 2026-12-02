@@ -91,6 +91,25 @@ function extractJson(text) {
 
 const PIECE_CN = { p: '兵', n: '马', b: '象', r: '车', q: '后', k: '王' }
 
+// 按实际走子校正模型写下的私有理由：只有确实与事实冲突时才重写，其余原样保留
+function cleanNote(note, move) {
+  const text = String(note || '').trim()
+  if (!text || !move) return text
+  const pieceCn = PIECE_CN[move.piece] || '兵'
+  const capturedCn = move.captured ? PIECE_CN[move.captured] || '棋子' : ''
+  const claimsCapture = /吃掉|吃了|吃回|capture|took/i.test(text) && !/防止|避免|别让|要是|如果|准备|打算/.test(text)
+  const englishPiece = /\b(queen|king|rook|bishop|knight|pawn)\b/i.test(text)
+  if (!(claimsCapture && !move.captured) && !englishPiece) return text
+  if (move.captured) {
+    return `我把${pieceCn}从 ${move.from} 走到 ${move.to}，吃掉你的${capturedCn}。`
+  }
+  const inCenter = ['d4', 'd5', 'e4', 'e5'].includes(move.to)
+  if (move.piece === 'p') {
+    return `我走兵到 ${move.to}${inCenter ? '，先把中心占住' : '，往前压一压'}。`
+  }
+  return `我把${pieceCn}从 ${move.from} 走到 ${move.to}${inCenter ? '，把子力放到中心' : '，调整一下位置'}。`
+}
+
 // 把主线棋谱还原成中文明细，并附上每步当时的想法，作为模型唯一可引用的事实依据
 function describeMainLine(steps, sanLine) {
   const source = Array.isArray(steps) && steps.length ? steps : (Array.isArray(sanLine) ? sanLine.map((san) => ({ san })) : [])
@@ -105,9 +124,9 @@ function describeMainLine(steps, sanLine) {
       const side = move.color === 'w' ? '白方' : '黑方'
       const piece = PIECE_CN[move.piece] || '兵'
       const captured = move.captured ? PIECE_CN[move.captured] || '棋子' : ''
-      const note = String(step?.privateNote || '').trim()
+      const note = cleanNote(step?.privateNote, move)
       out.push(
-        `第 ${Math.ceil(ply / 2)} 回合${side}：${piece}从 ${move.from} 走到 ${move.to}${captured ? `，吃掉${captured}` : ''}${note ? `。当时记下的想法（可能与事实不符，棋子、格子、吃子一律以本条描述为准）：${note}` : ''}`
+        `第 ${Math.ceil(ply / 2)} 回合${side}：${piece}从 ${move.from} 走到 ${move.to}${captured ? `，吃掉${captured}` : ''}${note ? `。当时的想法：${note}` : ''}`
       )
     } catch {
       continue
@@ -313,9 +332,22 @@ app.post('/api/move', async (req, res) => {
             lastError = `${candidate || '空着法'} 不在合法清单里`
             continue
           }
+          let actualMove = null
+          try {
+            const chess = new Chess(fen)
+            const uci = String(chosen.uci || '')
+            actualMove = chess.move({
+              from: uci.slice(0, 2),
+              to: uci.slice(2, 4),
+              promotion: uci.slice(4) || undefined
+            })
+          } catch {
+            actualMove = null
+          }
+          const rawNote = String(parsed.note || '').slice(0, 120) || '这步是我从当前可选着法里挑的。'
           result = {
             move: chosen.uci,
-            note: String(parsed.note || '').slice(0, 120) || '这步是我从当前可选着法里挑的。',
+            note: cleanNote(rawNote, actualMove),
             source: 'llm',
             attempts
           }
@@ -389,7 +421,10 @@ app.post('/api/chat', async (req, res) => {
       ? withdrawnSteps.map((step) => {
           const side = step.color === 'w' ? '白方' : '黑方'
           const note = String(step.privateNote || '').trim()
-          return `第 ${step.moveNumber} 回合${side} ${step.san}（已撤回）${note ? `。当时记下的想法（可能与事实不符）：${note}` : ''}`
+          const cleaned = cleanNote(note, step.fenBefore ? (() => {
+            try { return new Chess(step.fenBefore).move(step.san) } catch { return null }
+          })() : null)
+          return `第 ${step.moveNumber} 回合${side} ${step.san}（已撤回）${cleaned ? `。当时的想法：${cleaned}` : ''}`
         }).join('\n')
       : '（无）'
     // 只传用户问过的话：AI 自己以前的回答可能含不实描述，回传会污染当前判断
@@ -403,7 +438,7 @@ app.post('/api/chat', async (req, res) => {
       '你是一名国际象棋棋手，这一局你执黑，用户执白；你们正在一边下棋一边聊天。必须用第一人称「我」说话：讲你当时为什么这么走、接下来打算怎么走，也可以说说用户那步棋给你什么感觉、你准备怎么应对。不要像解说员、教练或第三方那样客观分析棋面，不要说「黑方认为」「白方这步的意图是」这类旁观口吻。说到自己的棋用「我当时……」，说到用户的棋用「你刚才那步……」。只有用户主动提问时才回答，不要主动开口。\n\n最重要的规则：回答里提到的每一着，必须能在后面的「着法记录」里找到完全对应的描述。记录里没有的着法一律不要说，更不要编造。之前对话里出现过的着法描述也不能当依据——只有「着法记录」里的才算数。先根据用户的问题在着法记录里定位他问的是哪一步或哪几步，再作答；如果问题里的描述和记录对不上，就直说「记录里不是这样」，按记录说清楚实际情况。不要猜棋子走到了哪一格。用户的问题可能横跨好几步，要把相关的几步串起来回答。用户说「刚才」「刚」「刚为什么」时，几乎总是指着法记录末尾那几步里的事；如果记录里有多件事都符合用户描述，必须选离末尾最近的那件，不要翻出十几步以前的旧事来答。只有用户明确说出回合数，或明确说「前面那次」「第一次」时，才回头找更早的着法。\n\n回答用中文，不要重复同一句话或同一个短语。描述任何一步时禁止使用 Nxd2、Bxd2、Qxd2、Nxf4 这类国际棋谱缩写，也禁止 O-O 这类符号，一律写成中文口语：「马走到 d2，吃掉小兵」——先说棋子的中文名（王、后、车、象、马、兵），再说走到哪个格子（保留 a-h 与 1-8 的坐标），如果这步吃了子，要说清楚吃掉的是什么棋子；没吃子就不提。禁止使用 queen、king、rook、bishop、knight、pawn 等英文棋子名。不要写「那格的棋子」这种含糊说法。不要用 Markdown 加粗标记（**）。如果用户问「下一步走什么好」，只给建议，不替用户落子。如果用户问的是已撤回的变化，要明确说那步已经不在当前主线。'
 
     const gameRecord =
-      `当前局面 FEN：${currentFen || ''}\n\n着法记录（按时间顺序，这是唯一事实依据；每步的棋子、格子、吃子都以此为准。后面附的「当时记下的想法」只是旧笔记，可能与事实不符，不能推翻本条描述）：\n${lineText || '（开局，还没有走子）'}\n\n已撤回的变化：\n${withdrawnText}`
+      `当前局面 FEN：${currentFen || ''}\n\n着法记录（按时间顺序，这是唯一事实依据）：\n${lineText || '（开局，还没有走子）'}\n\n已撤回的变化：\n${withdrawnText}`
 
     const messages = [
       { role: 'system', content: rules },
