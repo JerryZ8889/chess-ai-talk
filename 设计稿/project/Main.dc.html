@@ -1,0 +1,300 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>国际象棋 · 边下边聊</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0;background:#F3F8FE}
+a{color:#1474D0}a:hover{color:#0F5FAF}
+.sr{position:absolute;width:1px;height:1px;overflow:hidden;clip:rect(0 0 0 0);white-space:nowrap}
+button{font-family:inherit}
+</style>
+</helmet>
+<div style="min-height: 100vh; box-sizing: border-box; background: #F3F8FE; color: #14243A; font-family: 'Inter', 'Noto Sans SC', system-ui, sans-serif; padding: 28px 40px 40px">
+<div style="max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 24px">
+
+  <!-- 顶栏 -->
+  <header style="display: flex; flex-wrap: wrap; align-items: center; gap: 16px 24px">
+    <div style="display: flex; flex-direction: column; gap: 4px; flex: 1 1 360px; min-width: 0">
+      <h1 style="margin: 0; font-size: 24px; font-weight: 700; letter-spacing: 0.5px">国际象棋 · 边下边聊</h1>
+      <p style="margin: 0; font-size: 14px; color: #52657D">你执白先走，AI 执黑。一边下棋，一边讨论。</p>
+    </div>
+    <div style="display: flex; flex-wrap: wrap; align-items: center; gap: 10px">
+      <button type="button" style="height: 44px; padding: 0 16px; display: inline-flex; align-items: center; gap: 8px; border: 0; background: {{accent}}; color: #FFFFFF; border-radius: 12px; font-size: 14px; font-weight: 600; cursor: pointer">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M20 11a8 8 0 1 0-2.3 5.7"></path><path d="M20 5v6h-6"></path></svg>
+        重试 AI
+      </button>
+      <button type="button" style="height: 44px; padding: 0 16px; display: inline-flex; align-items: center; gap: 8px; border: 1px solid #D6E4F3; background: #FFFFFF; color: #14243A; border-radius: 12px; font-size: 14px; font-weight: 500; cursor: pointer">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 14 4 9l5-5"></path><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"></path></svg>
+        悔棋
+      </button>
+      <button type="button" style="height: 44px; padding: 0 16px; display: inline-flex; align-items: center; gap: 8px; border: 1px solid #D6E4F3; background: #FFFFFF; color: #14243A; border-radius: 12px; font-size: 14px; font-weight: 500; cursor: pointer">
+        <svg aria-hidden="true" width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5v14"></path><path d="M5 12h14"></path></svg>
+        新局
+      </button>
+    </div>
+  </header>
+
+  <!-- 主体 -->
+  <div style="display: flex; flex-wrap: wrap; gap: 24px; align-items: flex-start">
+
+    <!-- 棋盘卡 -->
+    <section aria-label="棋盘" style="flex: 1 1 520px; max-width: 620px; min-width: 0; box-sizing: border-box; background: #FFFFFF; border: 1px solid #E2ECF7; border-radius: 20px; box-shadow: 0 1px 2px rgba(20,50,90,0.04), 0 10px 30px rgba(20,50,90,0.06); padding: 22px 24px; display: flex; flex-direction: column; gap: 16px">
+
+      <div style="display: flex; align-items: center; gap: 8px; min-height: 40px; padding: 0 14px; border-radius: 12px; background: #FFF4DC; color: #7A4A00; font-size: 14px; font-weight: 500">
+        <span style="width: 8px; height: 8px; border-radius: 50%; background: #D98A00; flex-shrink: 0"></span>
+        黑方暂停：额度用完或出错了，点「重试 AI」
+      </div>
+
+      <!-- 棋盘 -->
+      <div style="display: grid; grid-template-columns: 16px minmax(0, 1fr); grid-template-rows: auto 18px; gap: 6px 8px">
+        <div aria-hidden="true" style="display: flex; flex-direction: column; font-size: 12px; font-weight: 500; color: #6A7C92">
+          <span style="flex: 1 1 0; display: flex; align-items: center; justify-content: center">8</span>
+          <span style="flex: 1 1 0; display: flex; align-items: center; justify-content: center">7</span>
+          <span style="flex: 1 1 0; display: flex; align-items: center; justify-content: center">6</span>
+          <span style="flex: 1 1 0; display: flex; align-items: center; justify-content: center">5</span>
+          <span style="flex: 1 1 0; display: flex; align-items: center; justify-content: center">4</span>
+          <span style="flex: 1 1 0; display: flex; align-items: center; justify-content: center">3</span>
+          <span style="flex: 1 1 0; display: flex; align-items: center; justify-content: center">2</span>
+          <span style="flex: 1 1 0; display: flex; align-items: center; justify-content: center">1</span>
+        </div>
+        <div style="container-type: inline-size; width: 100%; aspect-ratio: 1 / 1; display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); grid-template-rows: repeat(8, minmax(0, 1fr)); border-radius: 14px; overflow: hidden; box-shadow: 0 0 0 1px #D2E4F6">
+          <sc-for list="{{ squares }}" as="sq" hint-placeholder-count="64">
+            <button type="button" aria-label="{{ sq.label }}" style="border: 0; padding: 0; margin: 0; display: flex; align-items: center; justify-content: center; cursor: pointer; background: {{ sq.bg }}">
+              <sc-if value="{{ sq.hasPiece }}" hint-placeholder-val="{{ false }}">
+                <img src="{{ sq.img }}" alt="" draggable="false" style="width: 88%; height: 88%; display: block; pointer-events: none">
+              </sc-if>
+            </button>
+          </sc-for>
+        </div>
+        <div></div>
+        <div aria-hidden="true" style="display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); font-size: 12px; font-weight: 500; color: #6A7C92; text-align: center">
+          <span>a</span><span>b</span><span>c</span><span>d</span><span>e</span><span>f</span><span>g</span><span>h</span>
+        </div>
+      </div>
+
+      <p style="margin: 0; font-size: 13px; color: #52657D">点击棋子看它可以走到哪几个点；也可以直接拖动。</p>
+    </section>
+
+    <!-- 右栏 -->
+    <div style="flex: 999 1 420px; min-width: 0; display: flex; flex-direction: column; gap: 24px">
+
+      <!-- 聊天卡 -->
+      <section aria-label="和 AI 讨论" style="box-sizing: border-box; height: 600px; background: #FFFFFF; border: 1px solid #E2ECF7; border-radius: 20px; box-shadow: 0 1px 2px rgba(20,50,90,0.04), 0 10px 30px rgba(20,50,90,0.06); padding: 22px 24px; display: flex; flex-direction: column; gap: 14px">
+        <div style="display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px">
+          <div style="flex: 1 1 220px; display: flex; flex-direction: column; gap: 4px">
+            <h2 style="margin: 0; font-size: 18px; font-weight: 700">边下边聊</h2>
+            <p style="margin: 0; font-size: 13px; color: #5D7088">你问，我才答。想细聊哪一手，点棋步记录里那一步。</p>
+          </div>
+          <label title="走棋和对话都使用这个模型" style="display: flex; align-items: center; gap: 8px; font-size: 13px; color: #52657D">
+            模型
+            <select style="height: 36px; padding: 0 10px; border: 1px solid #D6E4F3; border-radius: 10px; background: #FFFFFF; color: #14243A; font-family: inherit; font-size: 13px">
+              <option>GPT-OSS 120B</option>
+              <option>Qwen 3.8 27B</option>
+            </select>
+          </label>
+        </div>
+
+
+        <!-- 消息 -->
+        <div style="flex: 1 1 0; min-height: 0; overflow-y: auto; display: flex; flex-direction: column; gap: 16px; padding-right: 6px">
+
+          <div style="align-self: flex-end; max-width: 82%; display: flex; flex-direction: column; align-items: flex-end; gap: 6px">
+            <span style="font-size: 12px; color: #5D7088">你（白方）</span>
+            <div style="padding: 12px 16px; border-radius: 16px 16px 4px 16px; background: {{accent}}; color: #FFFFFF; font-size: 14px; line-height: 1.65">刚才这不你的马是想来吃我的皇后对么？你觉得是吃我的皇后好，还是去吃我的小兵，这样防止我的小兵吃你的马好？</div>
+          </div>
+          <div style="align-self: flex-start; max-width: 90%; display: flex; flex-direction: column; gap: 6px">
+            <span style="font-size: 12px; color: #5D7088">黑方</span>
+            <div style="padding: 14px 16px; border-radius: 4px 16px 16px 16px; background: #F2F7FC; border: 1px solid #E2ECF7; font-size: 14px; line-height: 1.7; color: #14243A; display: flex; flex-direction: column; gap: 10px">
+              <p style="margin: 0">黑马走到 e4 的主要目的正是攻击你在 d2 的皇后。</p>
+              <ul style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px">
+                <li>如果直接吃皇后：走 Nxd2（马从 e4 跳到 d2），立刻把皇后换走。白方只能用 Bxd2、Nxd2 或 Qxd2（已被吃）收回，结果是黑棋换子得后，相当于你拿走对方的皇后，只失去一枚马，局面极其有利。</li>
+                <li>如果改走吃兵：走 Nxf4 只赢得一个兵，白皇后仍在 d2，随后可以继续发展或把兵 d5‑d6 推进，黑棋失去对皇后的威胁，局面并没有实质优势。</li>
+              </ul>
+              <p style="margin: 0">因此，在这一步里吃皇后（Nxd2）是最强的选择，既能立刻赢得决定性的子力，又避免了对方用兵吃马的后续威胁。</p>
+            </div>
+          </div>
+
+          <div style="align-self: flex-end; max-width: 82%; display: flex; flex-direction: column; align-items: flex-end; gap: 6px">
+            <span style="font-size: 12px; color: #5D7088">你（白方）</span>
+            <div style="padding: 12px 16px; border-radius: 16px 16px 4px 16px; background: {{accent}}; color: #FFFFFF; font-size: 14px; line-height: 1.65">你刚才为什么走车呢，你的马不要了么？我现在可以用皇后吃掉你的 c5 的马</div>
+          </div>
+          <div style="align-self: flex-start; max-width: 90%; display: flex; flex-direction: column; gap: 6px">
+            <span style="font-size: 12px; color: #5D7088">黑方</span>
+            <div style="padding: 14px 16px; border-radius: 4px 16px 16px 16px; background: #F2F7FC; border: 1px solid #E2ECF7; font-size: 14px; line-height: 1.7; color: #14243A; display: flex; flex-direction: column; gap: 10px">
+              <p style="margin: 0">黑方走车的原因有两点：</p>
+              <ol style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px">
+                <li>保护 b7 兵。车从 a8 移动到 b8，直接站在 b7 兵的前面，防止以后白方的子（尤其是皇后）直接攻击或吃掉这颗兵。</li>
+                <li>逼迫白方皇后。车走到 b8 后，车沿着 b 列向下控制 b5 格。白方皇后正站在 b5，这一步车直接对皇后形成攻击，同时也间接保护了 c5 格上的马。因为车已经在 b8，皇后若想吃掉 c5 的马，就必须先处理车的威胁——否则车可以在下一回合吃掉皇后所在的 b5 格。</li>
+              </ol>
+              <p style="margin: 0">所以，虽然表面上看车似乎“放弃”了马，但实际上车的这一步既巩固了后翼的防御，又让白方的皇后失去直接吃马的机会。皇后若想继续吃马，需要先走到其他格子（例如退到 a4、c4 等）或用其他子来化解车的攻击。这样黑方在后续的走法中还能保持马的活跃与中心控制。</p>
+            </div>
+          </div>
+
+          <div style="align-self: flex-end; max-width: 82%; display: flex; flex-direction: column; align-items: flex-end; gap: 6px">
+            <span style="font-size: 12px; color: #5D7088">你（白方）</span>
+            <div style="padding: 12px 16px; border-radius: 16px 16px 4px 16px; background: {{accent}}; color: #FFFFFF; font-size: 14px; line-height: 1.65">你的车被兵挡这呀，我吃了你的马，你的车到不了 c5</div>
+          </div>
+          <div style="align-self: flex-start; max-width: 90%; display: flex; flex-direction: column; gap: 6px">
+            <span style="font-size: 12px; color: #5D7088">黑方</span>
+            <div style="padding: 14px 16px; border-radius: 4px 16px 16px 16px; background: #F2F7FC; border: 1px solid #E2ECF7; font-size: 14px; line-height: 1.7; color: #14243A; display: flex; flex-direction: column; gap: 10px">
+              <p style="margin: 0">车在 b8 的时候只能沿着直线走，既可以向下走在 b 列，也可以向左或向右走在第八排。b 列下面第一格是 b7，那里有一枚黑兵阻住了车的路径；车不能跳过己方子，因而无法直接向下到达 b5、b4……更不可能斜向走到 c5。所以当白方皇后从 b5 吃掉你在 c5 的马，落在 c5 之后，车是没有办法直接把皇后吃掉的。</p>
+              <p style="margin: 0">如果想要处理皇后，可以考虑：</p>
+              <ul style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px">
+                <li>后走到 d5 格，直接攻击皇后所在的 c5 格，同时也对中心的 d5 兵形成压力。</li>
+                <li>象走到 b7 格，用象保护 b7 兵并且间接支援后方的车。</li>
+                <li>马走到 e4 格，继续对皇后构成威胁，迫使白方作出防御。</li>
+              </ul>
+              <p style="margin: 0">总之，车被 b7 兵挡住，无法直接到达 c5，这正是你在走车到 b8 时所做的防守布局——用车保护 b7 兵，同时让后、象或马去应对白方皇后的进攻。</p>
+            </div>
+          </div>
+
+          <div style="align-self: flex-end; max-width: 82%; display: flex; flex-direction: column; align-items: flex-end; gap: 6px">
+            <span style="font-size: 12px; color: #5D7088">你（白方）</span>
+            <div style="padding: 12px 16px; border-radius: 16px 16px 4px 16px; background: {{accent}}; color: #FFFFFF; font-size: 14px; line-height: 1.65">所以你之前的判断用车来防止我皇后吃马，是不是判断错了？</div>
+          </div>
+          <div style="align-self: flex-start; max-width: 90%; display: flex; flex-direction: column; gap: 6px">
+            <span style="font-size: 12px; color: #5D7088">黑方</span>
+            <div style="padding: 14px 16px; border-radius: 4px 16px 16px 16px; background: #F2F7FC; border: 1px solid #E2ECF7; font-size: 14px; line-height: 1.7; color: #14243A; display: flex; flex-direction: column; gap: 10px">
+              <p style="margin: 0">车走到 b8 的确是想兼顾几件事：保护 b7 兵、防止白方直接把车压在 b 列以及在以后利用 b 列对皇后形成牵制。</p>
+              <p style="margin: 0">但是这一步并不能直接阻止白方皇后吃掉 c5 上的马，原因很明确：b7 兵挡在车的下面，车只能沿直线走，根本跨不过这颗兵去抢 c5。于是如果白方现在走皇后吃马，走法是“皇后走到 c5，吃掉马”，局面会变成：</p>
+              <ul style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px">
+                <li>白方：皇后在 c5，吃掉了黑方马；</li>
+                <li>黑方：车仍在 b8，b7 兵仍在原位，马已经不在棋盘上。</li>
+              </ul>
+              <p style="margin: 0">在这种情况下，车的威胁转变为“车走到 b5（如果以后 b7 兵被移动或交换）”或者“车走到 d8、e8 等后排支援”。因此，车走到 b8 的主要价值不是“立刻保住马”，而是：</p>
+              <ol style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px">
+                <li>保住 b7 兵——如果以后白方想用皇后或象攻击 b7，车已经在后方可以直接吃回；</li>
+                <li>在后期制造对皇后的间接压力——当白方的皇后离开 b5（比如吃掉马后退回），车可以通过 …Rb5 或 …Rb4 等方式直接攻击皇后所在的线路；</li>
+                <li>为后续的 …d5、…Qc7 等中心反击留出空间——车在 b8 不会妨碍后、象或马的中心活动。</li>
+              </ol>
+              <p style="margin: 0">如果白方真的吃掉马，黑方常见的补救办法是：</p>
+              <ul style="margin: 0; padding-left: 20px; display: flex; flex-direction: column; gap: 6px">
+                <li>后走到 d5（攻击皇后并且对 d5 兵形成支撑），或者</li>
+                <li>象走到 b7（既保护 b7 兵又对 c6、d5 形成控制），随后可以考虑 …Rb5 把车拉进来。</li>
+              </ul>
+              <p style="margin: 0">综上所述，最初的判断“车可以直接防止皇后吃马”是不准确的；车的实际作用是防守 b7 兵并在后期对皇后形成间接威胁，而不是立刻保住马。如果目标是立刻阻止皇后吃马，走 …d5 或者让象、后先行压制 c5 会更直接。</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- 输入 -->
+        <form style="display: flex; align-items: stretch; gap: 10px; margin: 0">
+          <label for="ask" class="sr">问 AI</label>
+          <textarea id="ask" rows="2" placeholder="我想问的，我想讨论的，都可以写出来" style="flex: 1 1 0; min-width: 0; resize: none; box-sizing: border-box; padding: 12px 14px; border: 1px solid #D6E4F3; border-radius: 14px; background: #FAFCFF; color: #14243A; font-family: inherit; font-size: 14px; line-height: 1.5"></textarea>
+          <button type="submit" style="width: 92px; border: 0; border-radius: 14px; background: {{accent}}; color: #FFFFFF; font-size: 15px; font-weight: 600; display: flex; align-items: center; justify-content: center; gap: 6px; cursor: pointer">
+            <svg aria-hidden="true" width="17" height="17" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12h14"></path><path d="m13 6 6 6-6 6"></path></svg>
+            发送
+          </button>
+        </form>
+      </section>
+
+      <!-- 逐步记录 -->
+      <section aria-label="逐步记录" style="box-sizing: border-box; background: #FFFFFF; border: 1px solid #E2ECF7; border-radius: 20px; box-shadow: 0 1px 2px rgba(20,50,90,0.04), 0 10px 30px rgba(20,50,90,0.06); padding: 20px 24px; display: flex; flex-direction: column; gap: 14px">
+        <h2 style="margin: 0; font-size: 16px; font-weight: 700">逐步记录</h2>
+        <div style="display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 8px 14px">
+          <sc-for list="{{ turns }}" as="t" hint-placeholder-count="11">
+            <div style="display: flex; align-items: center; gap: 4px">
+              <span style="width: 26px; font-size: 12px; font-weight: 500; color: #6A7C92; text-align: right; flex-shrink: 0">{{ t.n }}.</span>
+              <button type="button" aria-label="{{ t.w.label }}" onClick="{{ t.w.pick }}" style="flex: 1 1 0; min-width: 0; height: 32px; border: 0; border-radius: 8px; font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 600; cursor: pointer; background: {{ t.w.bg }}; color: {{ t.w.fg }}">{{ t.w.san }}</button>
+              <sc-if value="{{ t.hasB }}" hint-placeholder-val="{{ true }}">
+                <button type="button" aria-label="{{ t.b.label }}" onClick="{{ t.b.pick }}" style="flex: 1 1 0; min-width: 0; height: 32px; border: 0; border-radius: 8px; font-family: 'Inter', sans-serif; font-size: 13px; font-weight: 600; cursor: pointer; background: {{ t.b.bg }}; color: {{ t.b.fg }}">{{ t.b.san }}</button>
+              </sc-if>
+              <sc-if value="{{ t.noB }}" hint-placeholder-val="{{ false }}">
+                <span style="flex: 1 1 0; height: 32px"></span>
+              </sc-if>
+            </div>
+          </sc-for>
+        </div>
+      </section>
+    </div>
+  </div>
+</div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"accent":{"editor":"color","default":"#1474D0","options":["#1474D0","#0E7C9E","#3B5BDB","#1F7A55"]},"boardDark":{"editor":"color","default":"#9CC8EE","options":["#9CC8EE","#B5D3EE","#8DBFE0","#A7C7DC"]},"$preview":{"width":1440,"height":960}}'>
+class Component extends DCLogic {
+  state = { sel: 20 };
+
+  renderVals() {
+    const accent = this.props.accent ?? '#1474D0';
+    const boardDark = this.props.boardDark ?? '#9CC8EE';
+    const boardLight = '#EEF6FD';
+
+    const ROWS = ['.rb.kb.r', 'pp..pppp', '..n.....', '..QP....', '.....P..', '........', 'PPP...PP', 'RN..KBNR'];
+    const IMG = {
+      wk: '/_blob/f9e1c345f73928e657aacd8e721831b8', wq: '/_blob/3da45cd3cb5c74090557eb7cec753183',
+      wr: '/_blob/a2adcae15171bc75d4524e83e8b8c217', wb: '/_blob/9124cadcf9623d9289d72d49e4d406be',
+      wn: '/_blob/bc8a7ce19e7978d0a453bdd75de04f61', wp: '/_blob/2fc3ef91505483be736762032cd7492c',
+      bk: '/_blob/761dc82e1cbbce836d12708fa3a98a9f', bq: '/_blob/263a85ff2acdc4d6b9629df5ab3f6b79',
+      br: '/_blob/09418e6c39b89cfadcb7d4d1aafc214f', bb: '/_blob/01b14e95f62421d85366480c342b9971',
+      bn: '/_blob/932088e9fc1431cae2b25563b0977025', bp: '/_blob/c619f12300e41cb139c34a71e56992f7',
+    };
+    const NAME = { k: '王', q: '后', r: '车', b: '象', n: '马', p: '兵' };
+    const FILES = 'abcdefgh';
+    const LAST = ['b5', 'c5'];
+
+    const squares = [];
+    for (let r = 0; r < 8; r++) {
+      for (let c = 0; c < 8; c++) {
+        const ch = ROWS[r][c];
+        const sqName = FILES[c] + (8 - r);
+        const light = (r + c) % 2 === 0;
+        const last = LAST.indexOf(sqName) !== -1;
+        const bg = last ? (light ? '#FBEFA6' : '#EFD877') : (light ? boardLight : boardDark);
+        const empty = ch === '.';
+        const white = !empty && ch === ch.toUpperCase();
+        const kind = empty ? '' : ch.toLowerCase();
+        squares.push({
+          key: sqName,
+          bg: bg,
+          hasPiece: !empty,
+          img: empty ? '' : IMG[(white ? 'w' : 'b') + kind],
+          label: empty ? sqName : sqName + ' ' + (white ? '白' : '黑') + NAME[kind],
+        });
+      }
+    }
+
+    const PLIES = ['f4', 'Nf6', 'd4', 'd5', 'e3', 'c5', 'dxc5', 'Qa5+', 'Bd2', 'Qxd2+', 'Qxd2', 'd4', 'exd4', 'Nc6', 'd5', 'Ne4', 'Qd3', 'Nxc5', 'Qb5', 'Rb8', 'Qxc5'];
+    const sel = this.state.sel;
+    const describe = (i) => '第 ' + (Math.floor(i / 2) + 1) + ' 回合 ' + (i % 2 === 0 ? '白方 ' : '黑方 ') + PLIES[i];
+    const mk = (i) => ({
+      san: PLIES[i],
+      label: describe(i),
+      pick: () => this.setState({ sel: i }),
+      bg: i === sel ? accent : '#F1F6FC',
+      fg: i === sel ? '#FFFFFF' : '#14243A',
+    });
+    const turns = [];
+    for (let i = 0; i < PLIES.length; i += 2) {
+      const hasB = i + 1 < PLIES.length;
+      turns.push({
+        n: i / 2 + 1,
+        w: mk(i),
+        hasB: hasB,
+        noB: !hasB,
+        b: hasB ? mk(i + 1) : { san: '', label: '', pick: null, bg: '', fg: '' },
+      });
+    }
+
+    const hasSel = sel !== null && sel !== undefined;
+    return {
+      accent: accent,
+      squares: squares,
+      turns: turns,
+      hasSel: hasSel,
+      noSel: !hasSel,
+      selLabel: hasSel ? describe(sel) : '',
+    };
+  }
+}
+</script>
+</body>
+</html>

@@ -1,0 +1,604 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>设计稿 · 国际象棋 · 边下边聊（天蓝明亮版）</title>
+<!--
+  这是一份静态设计稿，直接用浏览器打开即可。
+  - 类名沿用 src/ 里现有的类名（app-shell、topbar、board-panel、chat-panel、move-chip……），
+    样式可以整段搬进 src/styles.css。
+  - 新增的类名只有：board-coords / rank-labels / file-labels / move-turn / side-column。
+  - 棋盘这里用格子 + <img> 画出来只为看样子；产品里仍用 react-chessboard，
+    怎么设置见 ../design/界面样式.md 的「棋盘」一节。
+  - 棋子图在同目录的 棋子/ 文件夹：w=白、b=黑；k 王 q 后 r 车 b 象 n 马 p 兵。
+-->
+<style>
+:root {
+  --bg: #F3F8FE;
+  --panel: #FFFFFF;
+  --ink: #14243A;
+  --muted: #52657D;
+  --muted-2: #5D7088;
+  --faint: #6A7C92;
+  --line: #E2ECF7;
+  --line-strong: #D6E4F3;
+  --accent: #1474D0;
+  --accent-strong: #0F5FAF;
+  --accent-soft: #EAF4FD;
+  --chip: #F1F6FC;
+  --sq-light: #EEF6FD;
+  --sq-dark: #9CC8EE;
+  --last-light: #FBEFA6;
+  --last-dark: #EFD877;
+  --selected: rgba(255, 196, 0, 0.55);
+  --target-dot: rgba(20, 116, 208, 0.45);
+  --warn-bg: #FFF4DC;
+  --warn-ink: #7A4A00;
+  --warn-dot: #D98A00;
+  --danger-bg: #FDECEC;
+  --danger-ink: #9A2F2A;
+  --card-shadow: 0 1px 2px rgba(20, 50, 90, 0.04), 0 10px 30px rgba(20, 50, 90, 0.06);
+  font-family: "Inter", -apple-system, BlinkMacSystemFont, "PingFang SC", "Noto Sans SC", "Microsoft YaHei", sans-serif;
+  color: var(--ink);
+  background: var(--bg);
+}
+
+* { box-sizing: border-box; }
+body { margin: 0; min-width: 320px; background: var(--bg); }
+button, input, textarea, select { font: inherit; }
+
+/* 按钮：默认是白底描边的次要按钮 */
+button {
+  cursor: pointer;
+  height: 44px;
+  padding: 0 16px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  border: 1px solid var(--line-strong);
+  background: var(--panel);
+  color: var(--ink);
+  border-radius: 12px;
+  font-size: 14px;
+  font-weight: 500;
+  transition: background 0.15s ease, border-color 0.15s ease;
+}
+button:hover:not(:disabled) { background: var(--accent-soft); border-color: #B9D6F2; }
+button:disabled { cursor: not-allowed; opacity: 0.45; }
+button svg { width: 18px; height: 18px; flex-shrink: 0; }
+
+/* 主按钮：重试 AI、发送、弹窗「确定」 */
+button.primary,
+.chat-input button,
+.notice-modal button {
+  border: 0;
+  background: var(--accent);
+  color: #FFFFFF;
+  font-weight: 600;
+}
+button.primary:hover:not(:disabled),
+.chat-input button:hover:not(:disabled),
+.notice-modal button:hover:not(:disabled) { background: var(--accent-strong); }
+
+/* ---------- 页面骨架 ---------- */
+.app-shell {
+  max-width: 1320px;
+  margin: 0 auto;
+  padding: 28px 40px 40px;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.topbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 16px 24px;
+}
+.topbar h1 { margin: 0; font-size: 24px; font-weight: 700; letter-spacing: 0.5px; }
+.topbar p { margin: 4px 0 0; font-size: 14px; color: var(--muted); }
+.top-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+
+.error-banner {
+  padding: 12px 16px;
+  border-radius: 12px;
+  background: var(--danger-bg);
+  color: var(--danger-ink);
+  font-size: 14px;
+}
+
+.layout {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 24px;
+  align-items: flex-start;
+}
+
+.board-panel,
+.chat-panel,
+.move-section {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 20px;
+  box-shadow: var(--card-shadow);
+}
+
+/* ---------- 左：棋盘卡 ---------- */
+.board-panel {
+  flex: 1 1 520px;
+  max-width: 620px;
+  min-width: 0;
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+}
+
+/* 状态行：平时是浅蓝，出问题（等重试）时是淡琥珀色 */
+.board-status {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-height: 40px;
+  padding: 0 14px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  color: var(--accent-strong);
+  font-size: 14px;
+}
+.board-status strong { font-weight: 500; }
+.board-status.warn { background: var(--warn-bg); color: var(--warn-ink); }
+.status-dot { width: 8px; height: 8px; border-radius: 50%; background: var(--accent); flex-shrink: 0; }
+.board-status.warn .status-dot { background: var(--warn-dot); }
+.status-dot.busy { animation: pulse 1s ease-in-out infinite; }
+@keyframes pulse { 50% { opacity: 0.3; } }
+
+.demo-badge {
+  margin-left: auto;
+  height: 24px;
+  padding: 0 10px;
+  display: inline-flex;
+  align-items: center;
+  border-radius: 999px;
+  background: #EDE7FB;
+  color: #5B3DA8;
+  font-size: 12px;
+  font-weight: 600;
+}
+
+/* 棋盘 + 外圈坐标 */
+.board-coords {
+  display: grid;
+  grid-template-columns: 16px minmax(0, 1fr);
+  grid-template-rows: auto 18px;
+  gap: 6px 8px;
+}
+.rank-labels { display: flex; flex-direction: column; }
+.rank-labels span,
+.file-labels span {
+  flex: 1 1 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--faint);
+}
+.file-labels { display: grid; grid-template-columns: repeat(8, minmax(0, 1fr)); }
+
+.board-frame {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  border-radius: 14px;
+  overflow: hidden;
+  box-shadow: 0 0 0 1px #D2E4F6;
+}
+/* 下面这一段只是静态稿画棋盘用；产品里由 react-chessboard 画 */
+.static-board {
+  width: 100%;
+  height: 100%;
+  display: grid;
+  grid-template-columns: repeat(8, minmax(0, 1fr));
+  grid-template-rows: repeat(8, minmax(0, 1fr));
+}
+.sq { display: flex; align-items: center; justify-content: center; position: relative; }
+.sq.l { background: var(--sq-light); }
+.sq.d { background: var(--sq-dark); }
+.sq.l.last { background: var(--last-light); }
+.sq.d.last { background: var(--last-dark); }
+.sq img { width: 88%; height: 88%; display: block; }
+
+.board-hint { margin: 0; font-size: 13px; color: var(--muted); }
+
+/* ---------- 右栏 ---------- */
+.side-column {
+  flex: 999 1 420px;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 24px;
+}
+
+.chat-panel {
+  height: 600px;
+  padding: 22px 24px;
+  display: flex;
+  flex-direction: column;
+  gap: 14px;
+}
+.chat-title { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px; }
+.chat-title > div:first-child { flex: 1 1 220px; }
+.chat-title h2 { margin: 0; font-size: 18px; font-weight: 700; }
+.chat-title p { margin: 4px 0 0; font-size: 13px; color: var(--muted-2); }
+.chat-tools { display: flex; align-items: center; gap: 8px; }
+.model-switch { display: flex; align-items: center; gap: 8px; font-size: 13px; color: var(--muted); }
+.model-switch select {
+  height: 36px;
+  padding: 0 10px;
+  border: 1px solid var(--line-strong);
+  border-radius: 10px;
+  background: var(--panel);
+  color: var(--ink);
+  font-size: 13px;
+}
+.model-switch select:focus { outline: 2px solid var(--accent); outline-offset: 1px; }
+
+.messages {
+  flex: 1 1 0;
+  min-height: 0;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 16px;
+  padding-right: 6px;
+}
+.empty-message {
+  padding: 14px 16px;
+  border-radius: 12px;
+  background: #F4F7FB;
+  color: var(--muted-2);
+  font-size: 13px;
+}
+.message { display: flex; flex-direction: column; gap: 6px; max-width: 90%; align-self: flex-start; }
+.message.user { align-self: flex-end; align-items: flex-end; max-width: 82%; }
+.message-role { font-size: 12px; color: var(--muted-2); }
+.message-bubble {
+  padding: 14px 16px;
+  border-radius: 4px 16px 16px 16px;
+  background: #F2F7FC;
+  border: 1px solid var(--line);
+  font-size: 14px;
+  line-height: 1.7;
+  color: var(--ink);
+}
+.message-bubble strong { font-weight: 600; }
+.message.user .message-bubble {
+  padding: 12px 16px;
+  border: 0;
+  border-radius: 16px 16px 4px 16px;
+  background: var(--accent);
+  color: #FFFFFF;
+  line-height: 1.65;
+}
+.message-source { font-size: 12px; color: #5B3DA8; }
+.thinking { color: var(--muted-2); }
+
+.chat-input { display: flex; align-items: stretch; gap: 10px; margin: 0; }
+.chat-input textarea {
+  flex: 1 1 0;
+  min-width: 0;
+  min-height: 48px;
+  max-height: 104px; /* 最多三行，再多在框里滚动 */
+  resize: none;
+  padding: 12px 14px;
+  border: 1px solid var(--line-strong);
+  border-radius: 14px;
+  background: #FAFCFF;
+  color: var(--ink);
+  font-size: 14px;
+  line-height: 1.5;
+}
+.chat-input textarea:focus { outline: 2px solid var(--accent); outline-offset: 0; border-color: transparent; }
+.chat-input button { width: 92px; height: auto; border-radius: 14px; font-size: 15px; }
+
+/* 逐步记录：右栏下方单独一张卡 */
+.move-section { padding: 20px 24px; display: flex; flex-direction: column; gap: 14px; }
+.move-section h3 { margin: 0; font-size: 16px; font-weight: 700; }
+.move-section h4 { margin: 6px 0 0; font-size: 13px; font-weight: 600; color: var(--muted); }
+.move-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(150px, 1fr));
+  gap: 8px 14px;
+}
+.move-turn { display: flex; align-items: center; gap: 4px; }
+.move-index { width: 26px; flex-shrink: 0; text-align: right; font-size: 12px; font-weight: 500; color: var(--faint); }
+.move-chip {
+  flex: 1 1 0;
+  min-width: 0;
+  height: 32px;
+  padding: 0 8px;
+  border: 0;
+  border-radius: 8px;
+  background: var(--chip);
+  color: var(--ink);
+  font-size: 13px;
+  font-weight: 600;
+}
+.move-chip:hover:not(:disabled) { background: var(--accent-soft); border: 0; }
+.move-chip.focus,
+.move-chip.focus:hover { background: var(--accent); color: #FFFFFF; }
+.move-turn .move-chip.empty { visibility: hidden; }
+/* 已撤回的变化：虚线、变淡，仍可点 */
+.move-chip.withdrawn {
+  flex: 0 0 auto;
+  background: transparent;
+  border: 1px dashed #C6D7EA;
+  color: var(--muted-2);
+  font-weight: 500;
+  gap: 6px;
+}
+.move-chip.withdrawn .move-index { width: auto; }
+.withdrawn-mark { font-size: 11px; color: var(--faint); font-weight: 500; }
+.withdrawn-section .move-list { display: flex; flex-wrap: wrap; gap: 8px; }
+.muted { color: var(--faint); font-size: 13px; }
+
+/* ---------- 弹窗 ---------- */
+.modal-backdrop {
+  position: fixed;
+  inset: 0;
+  background: rgba(20, 36, 58, 0.32);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+.modal {
+  width: min(420px, 100%);
+  padding: 24px;
+  border-radius: 20px;
+  background: var(--panel);
+  box-shadow: 0 20px 60px rgba(20, 50, 90, 0.18);
+}
+.modal h3 { margin: 0; font-size: 18px; font-weight: 700; }
+.modal p { margin: 10px 0 0; font-size: 14px; line-height: 1.7; color: var(--muted); }
+.notice-modal button { margin-top: 20px; width: 100%; }
+.promotion-options { margin-top: 16px; display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
+.promotion-options button { height: auto; padding: 10px 0; flex-direction: column; gap: 4px; }
+.promotion-options img { width: 48px; height: 48px; }
+
+/* 窄屏：上下堆叠 */
+@media (max-width: 760px) {
+  .app-shell { padding: 16px 14px 28px; gap: 16px; }
+  .board-panel { max-width: none; padding: 16px; }
+  .chat-panel { height: 560px; padding: 16px; }
+  .move-section { padding: 16px; }
+}
+
+/* ---------- 只属于这份静态稿的说明区（不要搬进产品） ---------- */
+.spec-only { max-width: 1320px; margin: 0 auto; padding: 0 40px 60px; }
+.spec-only h2 { font-size: 18px; margin: 32px 0 6px; }
+.spec-only > p { margin: 0 0 16px; color: var(--muted); font-size: 14px; }
+.spec-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 20px; }
+.spec-card { background: var(--panel); border: 1px solid var(--line); border-radius: 16px; padding: 18px; display: flex; flex-direction: column; gap: 12px; }
+.spec-card > span { font-size: 12px; color: var(--faint); }
+.mini-board { display: grid; grid-template-columns: repeat(3, 72px); grid-template-rows: 72px; border-radius: 10px; overflow: hidden; width: max-content; }
+.mini-board .sq.selected { background: var(--selected); }
+.mini-board .sq.target::after { content: ""; width: 30%; height: 30%; border-radius: 50%; background: var(--target-dot); }
+.spec-card .modal-backdrop { position: static; padding: 18px; border-radius: 12px; }
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(140px, 1fr)); gap: 10px; }
+.swatch { display: flex; align-items: center; gap: 10px; font-size: 12px; color: var(--muted); }
+.swatch i { width: 36px; height: 36px; border-radius: 10px; box-shadow: inset 0 0 0 1px rgba(20, 36, 58, 0.12); flex-shrink: 0; }
+.swatch b { display: block; color: var(--ink); font-weight: 600; }
+</style>
+</head>
+<body>
+
+<main class="app-shell">
+  <header class="topbar">
+    <div>
+      <h1>国际象棋 · 边下边聊</h1>
+      <p>你执白先走，AI 执黑。一边下棋，一边讨论。</p>
+    </div>
+    <div class="top-actions">
+      <!-- 只在需要重试时出现（needsAI） -->
+      <button type="button" class="primary">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7"/><path d="M20 5v6h-6"/></svg>
+        重试 AI
+      </button>
+      <button type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5"/><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11"/></svg>
+        悔棋
+      </button>
+      <button type="button">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 5v14"/><path d="M5 12h14"/></svg>
+        新局
+      </button>
+    </div>
+  </header>
+
+  <div class="layout">
+    <section class="board-panel">
+      <!-- 等重试时加 warn；平时不加 -->
+      <div class="board-status warn">
+        <span class="status-dot"></span>
+        <strong>黑方暂停：额度用完或出错了，点「重试 AI」</strong>
+      </div>
+
+      <div class="board-coords">
+        <div class="rank-labels" aria-hidden="true"><span>8</span><span>7</span><span>6</span><span>5</span><span>4</span><span>3</span><span>2</span><span>1</span></div>
+        <div class="board-frame">
+          <div class="static-board">
+            <!-- 第 8 行 -->
+            <div class="sq l"></div><div class="sq d"><img src="棋子/br.svg" alt="黑车"></div><div class="sq l"><img src="棋子/bb.svg" alt="黑象"></div><div class="sq d"></div><div class="sq l"><img src="棋子/bk.svg" alt="黑王"></div><div class="sq d"><img src="棋子/bb.svg" alt="黑象"></div><div class="sq l"></div><div class="sq d"><img src="棋子/br.svg" alt="黑车"></div>
+            <!-- 第 7 行 -->
+            <div class="sq d"><img src="棋子/bp.svg" alt="黑兵"></div><div class="sq l"><img src="棋子/bp.svg" alt="黑兵"></div><div class="sq d"></div><div class="sq l"></div><div class="sq d"><img src="棋子/bp.svg" alt="黑兵"></div><div class="sq l"><img src="棋子/bp.svg" alt="黑兵"></div><div class="sq d"><img src="棋子/bp.svg" alt="黑兵"></div><div class="sq l"><img src="棋子/bp.svg" alt="黑兵"></div>
+            <!-- 第 6 行 -->
+            <div class="sq l"></div><div class="sq d"></div><div class="sq l"><img src="棋子/bn.svg" alt="黑马"></div><div class="sq d"></div><div class="sq l"></div><div class="sq d"></div><div class="sq l"></div><div class="sq d"></div>
+            <!-- 第 5 行：b5→c5 是上一步 -->
+            <div class="sq d"></div><div class="sq l last"></div><div class="sq d last"><img src="棋子/wq.svg" alt="白后"></div><div class="sq l"><img src="棋子/wp.svg" alt="白兵"></div><div class="sq d"></div><div class="sq l"></div><div class="sq d"></div><div class="sq l"></div>
+            <!-- 第 4 行 -->
+            <div class="sq l"></div><div class="sq d"></div><div class="sq l"></div><div class="sq d"></div><div class="sq l"></div><div class="sq d"><img src="棋子/wp.svg" alt="白兵"></div><div class="sq l"></div><div class="sq d"></div>
+            <!-- 第 3 行 -->
+            <div class="sq d"></div><div class="sq l"></div><div class="sq d"></div><div class="sq l"></div><div class="sq d"></div><div class="sq l"></div><div class="sq d"></div><div class="sq l"></div>
+            <!-- 第 2 行 -->
+            <div class="sq l"><img src="棋子/wp.svg" alt="白兵"></div><div class="sq d"><img src="棋子/wp.svg" alt="白兵"></div><div class="sq l"><img src="棋子/wp.svg" alt="白兵"></div><div class="sq d"></div><div class="sq l"></div><div class="sq d"></div><div class="sq l"><img src="棋子/wp.svg" alt="白兵"></div><div class="sq d"><img src="棋子/wp.svg" alt="白兵"></div>
+            <!-- 第 1 行 -->
+            <div class="sq d"><img src="棋子/wr.svg" alt="白车"></div><div class="sq l"><img src="棋子/wn.svg" alt="白马"></div><div class="sq d"></div><div class="sq l"></div><div class="sq d"><img src="棋子/wk.svg" alt="白王"></div><div class="sq l"><img src="棋子/wb.svg" alt="白象"></div><div class="sq d"><img src="棋子/wn.svg" alt="白马"></div><div class="sq l"><img src="棋子/wr.svg" alt="白车"></div>
+          </div>
+        </div>
+        <div></div>
+        <div class="file-labels" aria-hidden="true"><span>a</span><span>b</span><span>c</span><span>d</span><span>e</span><span>f</span><span>g</span><span>h</span></div>
+      </div>
+
+      <p class="board-hint">点击棋子看它可以走到哪几个点；也可以直接拖动。</p>
+    </section>
+
+    <div class="side-column">
+      <section class="chat-panel">
+        <div class="chat-title">
+          <div>
+            <h2>边下边聊</h2>
+            <p>你问，我才答。想细聊哪一手，点棋步记录里那一步。</p>
+          </div>
+          <div class="chat-tools">
+            <label class="model-switch" title="走棋和对话都使用这个模型">
+              <span>模型</span>
+              <select><option>GPT-OSS 120B</option><option>Qwen 3.8 27B</option></select>
+            </label>
+          </div>
+        </div>
+
+        <div class="messages">
+          <div class="message user">
+            <div class="message-role">你（白方）</div>
+            <div class="message-bubble">你的车被兵挡这呀，我吃了你的马，你的车到不了 c5</div>
+          </div>
+          <div class="message ai">
+            <div class="message-role">黑方</div>
+            <div class="message-bubble">车在 b8 的时候只能沿着直线走，既可以向下走在 b 列，也可以向左或向右走在第八排。b 列下面第一格是 b7，那里有一枚黑兵阻住了车的路径；车不能跳过己方子，因而无法直接向下到达 b5、b4……更不可能斜向走到 c5。<br><br>如果想要处理皇后，可以考虑：<br>- 后走到 d5 格，直接攻击皇后所在的 c5 格。<br>- 象走到 b7 格，用象保护 b7 兵并且间接支援后方的车。<br><br>总之，<strong>车被 b7 兵挡住，无法直接到达 c5</strong>。</div>
+          </div>
+          <div class="message user">
+            <div class="message-role">你（白方）</div>
+            <div class="message-bubble">所以你之前的判断用车来防止我皇后吃马，是不是判断错了？</div>
+          </div>
+          <div class="message ai">
+            <div class="message-bubble thinking">黑方在想…</div>
+          </div>
+        </div>
+
+        <form class="chat-input" onsubmit="return false">
+          <textarea rows="1" placeholder="我想问的，我想讨论的，都可以写出来" aria-label="问黑方"></textarea>
+          <button type="submit">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M5 12h14"/><path d="m13 6 6 6-6 6"/></svg>
+            发送
+          </button>
+        </form>
+      </section>
+
+      <section class="move-section">
+        <h3>逐步记录</h3>
+        <!-- 一行一个回合：回合号 + 白方一步 + 黑方一步；最后一回合黑方没走时用 .empty 占位 -->
+        <div class="move-list">
+          <div class="move-turn"><span class="move-index">1.</span><button type="button" class="move-chip">f4</button><button type="button" class="move-chip">Nf6</button></div>
+          <div class="move-turn"><span class="move-index">2.</span><button type="button" class="move-chip">d4</button><button type="button" class="move-chip">d5</button></div>
+          <div class="move-turn"><span class="move-index">3.</span><button type="button" class="move-chip">e3</button><button type="button" class="move-chip">c5</button></div>
+          <div class="move-turn"><span class="move-index">4.</span><button type="button" class="move-chip">dxc5</button><button type="button" class="move-chip">Qa5+</button></div>
+          <div class="move-turn"><span class="move-index">5.</span><button type="button" class="move-chip">Bd2</button><button type="button" class="move-chip">Qxd2+</button></div>
+          <div class="move-turn"><span class="move-index">6.</span><button type="button" class="move-chip">Qxd2</button><button type="button" class="move-chip">d4</button></div>
+          <div class="move-turn"><span class="move-index">7.</span><button type="button" class="move-chip">exd4</button><button type="button" class="move-chip">Nc6</button></div>
+          <div class="move-turn"><span class="move-index">8.</span><button type="button" class="move-chip">d5</button><button type="button" class="move-chip">Ne4</button></div>
+          <div class="move-turn"><span class="move-index">9.</span><button type="button" class="move-chip">Qd3</button><button type="button" class="move-chip">Nxc5</button></div>
+          <div class="move-turn"><span class="move-index">10.</span><button type="button" class="move-chip">Qb5</button><button type="button" class="move-chip">Rb8</button></div>
+          <div class="move-turn"><span class="move-index">11.</span><button type="button" class="move-chip focus">Qxc5</button><button type="button" class="move-chip empty" tabindex="-1" aria-hidden="true"></button></div>
+        </div>
+      </section>
+    </div>
+  </div>
+</main>
+
+<!-- ======== 以下只是给写代码的人对照的说明，不是产品界面 ======== -->
+<div class="spec-only">
+  <h2>状态样例</h2>
+  <p>都是代码里已经有的状态，这里只示范它们换成新样子后长什么样，不是新功能。</p>
+  <div class="spec-grid">
+    <div class="spec-card">
+      <span>棋盘：选中的棋子（左）、可走到的空格（中、右）</span>
+      <div class="mini-board">
+        <div class="sq l selected"><img src="棋子/wn.svg" alt="选中的白马"></div>
+        <div class="sq d target"></div>
+        <div class="sq l target"></div>
+      </div>
+    </div>
+    <div class="spec-card">
+      <span>状态行：平时 / AI 正在想（圆点闪烁） / 演示模式</span>
+      <div class="board-status"><span class="status-dot"></span><strong>轮到你走</strong></div>
+      <div class="board-status"><span class="status-dot busy"></span><strong>黑方正在思考…</strong></div>
+      <div class="board-status"><span class="status-dot"></span><strong>轮到你走</strong><span class="demo-badge">演示模式</span></div>
+    </div>
+    <div class="spec-card">
+      <span>出错提示条（error-banner）</span>
+      <div class="error-banner">后台没连上。先运行 npm run dev 或 npm start。</div>
+      <span>对话区为空时（empty-message）</span>
+      <div class="empty-message">比如问：「刚才你为什么走那步？」「我下一步走什么好？」</div>
+    </div>
+    <div class="spec-card">
+      <span>逐步记录里的「已撤回的变化」</span>
+      <div class="withdrawn-section">
+        <h4 style="margin:0 0 8px;font-size:13px;color:#52657D">已撤回的变化（仍可讨论）</h4>
+        <div class="move-list">
+          <button type="button" class="move-chip withdrawn"><span class="move-index">9.</span><span class="move-san">Qd3</span><span class="withdrawn-mark">已撤回</span></button>
+          <button type="button" class="move-chip withdrawn"><span class="move-index">9.</span><span class="move-san">Ne4</span><span class="withdrawn-mark">已撤回</span></button>
+        </div>
+      </div>
+    </div>
+    <div class="spec-card">
+      <span>弹窗：模型自动切换（必须点「确定」才关）</span>
+      <div class="modal-backdrop">
+        <div class="modal notice-modal">
+          <h3>模型已自动切换</h3>
+          <p>GPT-OSS 120B 额度用完或暂时限流，已自动切换到 Qwen 3.8 27B。刚才那步已用新模型重新计算。</p>
+          <button type="button">确定</button>
+        </div>
+      </div>
+    </div>
+    <div class="spec-card">
+      <span>弹窗：兵升变（按钮里放对应棋子图）</span>
+      <div class="modal-backdrop">
+        <div class="modal">
+          <h3>升变</h3>
+          <p>这个兵到底线了，想变成什么棋子？</p>
+          <div class="promotion-options">
+            <button type="button"><img src="棋子/wq.svg" alt="">后</button>
+            <button type="button"><img src="棋子/wr.svg" alt="">车</button>
+            <button type="button"><img src="棋子/wb.svg" alt="">象</button>
+            <button type="button"><img src="棋子/wn.svg" alt="">马</button>
+          </div>
+        </div>
+      </div>
+    </div>
+  </div>
+
+  <h2>颜色</h2>
+  <p>都在最上面的 :root 里。</p>
+  <div class="swatches">
+    <div class="swatch"><i style="background:#F3F8FE"></i><span><b>页面底色</b>--bg #F3F8FE</span></div>
+    <div class="swatch"><i style="background:#FFFFFF"></i><span><b>卡片</b>--panel #FFFFFF</span></div>
+    <div class="swatch"><i style="background:#14243A"></i><span><b>正文字</b>--ink #14243A</span></div>
+    <div class="swatch"><i style="background:#52657D"></i><span><b>次要字</b>--muted #52657D</span></div>
+    <div class="swatch"><i style="background:#1474D0"></i><span><b>主色天蓝</b>--accent #1474D0</span></div>
+    <div class="swatch"><i style="background:#EAF4FD"></i><span><b>浅蓝底</b>--accent-soft #EAF4FD</span></div>
+    <div class="swatch"><i style="background:#EEF6FD"></i><span><b>棋盘浅格</b>--sq-light #EEF6FD</span></div>
+    <div class="swatch"><i style="background:#9CC8EE"></i><span><b>棋盘深格</b>--sq-dark #9CC8EE</span></div>
+    <div class="swatch"><i style="background:#FBEFA6"></i><span><b>上一步·浅格</b>--last-light #FBEFA6</span></div>
+    <div class="swatch"><i style="background:#EFD877"></i><span><b>上一步·深格</b>--last-dark #EFD877</span></div>
+    <div class="swatch"><i style="background:#FFF4DC"></i><span><b>暂停提示底</b>--warn-bg #FFF4DC</span></div>
+    <div class="swatch"><i style="background:#FDECEC"></i><span><b>出错提示底</b>--danger-bg #FDECEC</span></div>
+  </div>
+</div>
+
+</body>
+</html>

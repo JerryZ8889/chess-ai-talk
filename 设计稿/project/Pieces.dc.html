@@ -1,0 +1,58 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<title>棋子一览</title>
+<script src="./support.js"></script>
+</head>
+<body>
+<x-dc>
+<helmet>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=Noto+Sans+SC:wght@400;500;700&amp;display=swap">
+<style>
+body{margin:0}
+</style>
+</helmet>
+<div style="width: 880px; height: 520px; box-sizing: border-box; padding: 40px 48px; background: #F3F8FE; color: #14243A; font-family: 'Inter', 'Noto Sans SC', system-ui, sans-serif; display: flex; flex-direction: column; gap: 24px">
+  <div style="display: flex; align-items: baseline; gap: 12px">
+    <h1 style="margin: 0; font-size: 24px; font-weight: 700">棋子一览</h1>
+    <span style="font-size: 14px; color: #52657D">白棋在浅格，黑棋在深格；王 · 后 · 车 · 象 · 马 · 兵</span>
+  </div>
+  <div style="display: flex; flex-direction: column; gap: 20px">
+    <sc-for list="{{ rows }}" as="row" hint-placeholder-count="2">
+      <div style="display: grid; grid-template-columns: repeat(6, minmax(0, 1fr)); gap: 16px">
+        <sc-for list="{{ row.cells }}" as="cell" hint-placeholder-count="6">
+          <div style="display: flex; flex-direction: column; align-items: center; gap: 8px">
+            <div style="width: 116px; height: 116px; border-radius: 18px; display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 1px #D2E4F6; background: {{ cell.bg }}">
+              <img src="{{ cell.img }}" alt="{{ cell.alt }}" style="width: 100px; height: 100px; display: block">
+            </div>
+            <span style="font-size: 14px; font-weight: 500; color: #3E5168">{{ cell.name }}</span>
+          </div>
+        </sc-for>
+      </div>
+    </sc-for>
+  </div>
+</div>
+</x-dc>
+<script type="text/x-dc" data-dc-script data-props='{"$preview":{"width":880,"height":520}}'>
+class Component extends DCLogic {
+  renderVals() {
+    const IMG = {
+      wk: '/_blob/f9e1c345f73928e657aacd8e721831b8', wq: '/_blob/3da45cd3cb5c74090557eb7cec753183',
+      wr: '/_blob/a2adcae15171bc75d4524e83e8b8c217', wb: '/_blob/9124cadcf9623d9289d72d49e4d406be',
+      wn: '/_blob/bc8a7ce19e7978d0a453bdd75de04f61', wp: '/_blob/2fc3ef91505483be736762032cd7492c',
+      bk: '/_blob/761dc82e1cbbce836d12708fa3a98a9f', bq: '/_blob/263a85ff2acdc4d6b9629df5ab3f6b79',
+      br: '/_blob/09418e6c39b89cfadcb7d4d1aafc214f', bb: '/_blob/01b14e95f62421d85366480c342b9971',
+      bn: '/_blob/932088e9fc1431cae2b25563b0977025', bp: '/_blob/c619f12300e41cb139c34a71e56992f7',
+    };
+    const KINDS = [['k', '王'], ['q', '后'], ['r', '车'], ['b', '象'], ['n', '马'], ['p', '兵']];
+    const row = (side, bg, label) => ({
+      cells: KINDS.map(([k, n]) => ({ img: IMG[side + k], bg: bg, name: label + n, alt: label + n })),
+    });
+    return { rows: [row('w', '#EEF6FD', '白'), row('b', '#9CC8EE', '黑')] };
+  }
+}
+</script>
+</body>
+</html>
