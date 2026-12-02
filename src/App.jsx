@@ -358,8 +358,8 @@ export default function App() {
   }
 
   async function handleSend(question) {
-    const targetId = state.focusId || state.currentId
-    const targetNode = state.nodes[targetId] || currentNode
+    const targetId = state.focusId
+    const targetNode = targetId ? state.nodes[targetId] : null
     const userMessage = {
       id: makeNodeId(),
       role: 'user',
@@ -379,12 +379,12 @@ export default function App() {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           question,
-          focusStep: targetNode.id === ROOT_ID
-            ? null
-            : {
+          focusStep: targetNode && targetNode.id !== ROOT_ID
+            ? {
                 ...targetNode,
                 status: isNodeActive(state, targetId) ? 'active' : 'withdrawn'
-              },
+              }
+            : null,
           currentFen: currentNode.fenAfter,
           activeLine: activeNodes.map((node) => node.san),
           withdrawn: withdrawnNodes.map((node) => `第 ${node.moveNumber} 回合 ${node.san}（已撤回）`),

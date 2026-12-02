@@ -1,6 +1,7 @@
 import 'dotenv/config'
 import express from 'express'
 import fs from 'node:fs'
+import { Chess } from 'chess.js'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@supabase/supabase-js'
@@ -88,7 +89,45 @@ function extractJson(text) {
   return JSON.parse(cleaned.slice(start, end + 1))
 }
 
-async function callLLM(messages, model = DEFAULT_MODEL) {
+const PIECE_CN = { p: '兵', n: '马', b: '象', r: '车', q: '后', k: '王' }
+
+// 把主线棋谱还原成中文明细，作为模型唯一可引用的事实依据
+function describeMainLine(sanLine) {
+  if (!Array.isArray(sanLine)) return []
+  const chess = new Chess()
+  const out = []
+  for (const san of sanLine) {
+    try {
+      const move = chess.move(String(san))
+      if (!move) break
+      const ply = out.length + 1
+      const side = move.color === 'w' ? '白方' : '黑方'
+      const piece = PIECE_CN[move.piece] || '兵'
+      const captured = move.captured ? PIECE_CN[move.captured] || '棋子' : ''
+      out.push(
+        `第 ${Math.ceil(ply / 2)} 回合${side}：${piece}从 ${move.from} 走到 ${move.to}${captured ? `，吃掉${captured}` : ''}`
+      )
+    } catch {
+      break
+    }
+  }
+  return out
+}
+
+// 模型偶发陷入同一短语的循环，截断尾部重复
+function trimRepeatedText(text) {
+  let s = String(text || '').trim()
+  if (s.length > 1200) s = s.slice(0, 1200)
+  const match = s.match(/(.{2,14}?)\1{3,}/)
+  if (match) {
+    s = s.slice(0, match.index + match[1].length).trim()
+    if (s && !/[。！？.!?]$/.test(s)) s += '。'
+    s += '\n（回答已截断，避免重复）'
+  }
+  return s
+}
+
+async function callLLM(messages, model = DEFAULT_MODEL, temperature = 0.7) {
   const chosenModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
   const response = await fetch(`${LLM_BASE_URL}/chat/completions`, {
     method: 'POST',
@@ -99,7 +138,7 @@ async function callLLM(messages, model = DEFAULT_MODEL) {
     body: JSON.stringify({
       model: chosenModel,
       messages,
-      temperature: 0.7,
+      temperature,
       max_tokens: 8000,
       reasoning_effort: 'low'
     })
@@ -138,7 +177,7 @@ async function callLLM(messages, model = DEFAULT_MODEL) {
   return String(content)
 }
 
-async function callWithFallback(messages, preferredModel) {
+async function callWithFallback(messages, preferredModel, temperature = 0.7) {
   const first = ALLOWED_MODELS.includes(preferredModel) ? preferredModel : DEFAULT_MODEL
   const order = [first, ...ALLOWED_MODELS.filter((id) => id !== first)]
   const errors = []
@@ -146,7 +185,7 @@ async function callWithFallback(messages, preferredModel) {
 
   for (const model of order) {
     try {
-      const text = await callLLM(messages, model)
+      const text = await callLLM(messages, model, temperature)
       return {
         text,
         model,
@@ -250,7 +289,7 @@ app.post('/api/move', async (req, res) => {
         const messages = [
           {
             role: 'system',
-            content: '你是国际象棋棋手，这一局你执黑，对手是用户（白方）；你们正在一边下棋一边聊天。你只能从用户给出的合法着法清单里选一步。只输出一个 JSON 对象，格式为 {"move":"UCI着法","note":"中文私有理由，不超过50字"}，不要输出其他文字。note 是你自己怎么想的，用第一人称「我」，例如「我走兵到 e4，先占中心，再防住他后面的斜线」。描述走子必须用中文口语，禁止 Nxd2、Bxd2 之类棋谱缩写：写成「马走到 d2，吃掉小兵」这样，先说棋子中文名，再说格子，若吃了子要说清吃掉的是什么；不要用 Markdown 加粗标记。'
+            content: '你是国际象棋棋手，这一局你执黑，对手是用户（白方）；你们正在一边下棋一边聊天。你只能从用户给出的合法着法清单里选一步。只输出一个 JSON 对象，格式为 {"move":"UCI着法","note":"中文私有理由，不超过50字"}，不要输出其他文字。note 是你自己怎么想的，用第一人称「我」，且必须描述你在 move 字段里选中的那一步，不要说别的着法。例如「我走兵到 e4，先占中心，再防住他后面的斜线」。描述走子必须用中文口语，禁止 Nxd2、Bxd2 之类棋谱缩写：写成「马走到 d2，吃掉小兵」这样，先说棋子中文名，再说格子，若吃了子要说清吃掉的是什么；禁止使用 queen、king、rook、bishop、knight、pawn 等英文棋子名；不要用 Markdown 加粗标记。'
           },
           {
             role: 'user',
@@ -346,10 +385,10 @@ app.post('/api/chat', async (req, res) => {
 
     const sideLabel = (color) => (color === 'w' ? '白方' : '黑方')
     const focusText = focusStep
-      ? `用户在问你：第 ${focusStep.moveNumber} 回合${sideLabel(focusStep.color)} ${focusStep.san}。走前局面：${focusStep.fenBefore}。走后局面：${focusStep.fenAfter}。${focusStep.color === 'b' ? '你当时写下的私有理由' : '你当时看到这步时的想法'}：${focusStep.privateNote || '（无）'}。这步的状态：${focusStep.status === 'withdrawn' ? '已撤回的变化' : '当前主线'}。围绕这步已有的问答：${JSON.stringify(focusStep.qa || [])}`
-      : '用户没有点选具体某一步，默认讨论当前最新局面。'
+      ? `用户点选了第 ${focusStep.moveNumber} 回合${sideLabel(focusStep.color)}这步：${focusStep.san}。走前局面：${focusStep.fenBefore}。走后局面：${focusStep.fenAfter}。${focusStep.color === 'b' ? '你当时写下的私有理由' : '你当时看到这步时的想法'}：${focusStep.privateNote || '（无）'}。这步的状态：${focusStep.status === 'withdrawn' ? '已撤回的变化' : '当前主线'}。围绕这步已有的问答：${JSON.stringify(focusStep.qa || [])}。注意：用户问的未必就是这步，要根据问题和下面的着法记录判断。`
+      : '用户没有点选任何一步，请根据下面的着法记录和用户的问题，自己判断他问的是哪一步。'
 
-    const activeText = Array.isArray(activeLine) ? activeLine.join(' ') : '（开局）'
+    const lineText = describeMainLine(activeLine).join('\n')
     const withdrawnText = Array.isArray(withdrawn) && withdrawn.length
       ? withdrawn.join('；')
       : '（无）'
@@ -360,18 +399,18 @@ app.post('/api/chat', async (req, res) => {
     const messages = [
       {
         role: 'system',
-        content: '你是一名国际象棋棋手，这一局你执黑，用户执白；你们正在一边下棋一边聊天。必须用第一人称「我」说话：讲你当时为什么这么走、接下来打算怎么走，也可以说说用户那步棋给你什么感觉、你准备怎么应对。不要像解说员、教练或第三方那样客观分析棋面，不要说「黑方认为」「白方这步的意图是」这类旁观口吻。说到自己的棋用「我当时……」，说到用户的棋用「你刚才那步……」。只有用户主动提问时才回答，不要主动开口。回答用中文、简洁、引用具体棋步。描述任何一步时禁止使用 Nxd2、Bxd2、Qxd2、Nxf4 这类国际棋谱缩写，也禁止 O-O 这类符号，一律写成中文口语：「马走到 d2，吃掉小兵」——先说棋子的中文名（王、后、车、象、马、兵），再说走到哪个格子（保留 a-h 与 1-8 的坐标），如果这步吃了子，必须对比走前走后局面说清楚吃掉的是什么棋子；没吃子就不提。不要写「那格的棋子」这种含糊说法。不要用 Markdown 加粗标记（**）。如果用户问「下一步走什么好」，只给建议，不替用户落子。如果用户问的是已撤回的变化，要明确说那步已经不在当前主线。'
+        content: '你是一名国际象棋棋手，这一局你执黑，用户执白；你们正在一边下棋一边聊天。必须用第一人称「我」说话：讲你当时为什么这么走、接下来打算怎么走，也可以说说用户那步棋给你什么感觉、你准备怎么应对。不要像解说员、教练或第三方那样客观分析棋面，不要说「黑方认为」「白方这步的意图是」这类旁观口吻。说到自己的棋用「我当时……」，说到用户的棋用「你刚才那步……」。只有用户主动提问时才回答，不要主动开口。\n\n最重要的规则：回答里提到的每一着，必须能在下面「着法记录」里找到完全对应的描述。记录里没有的着法一律不要说，更不要编造。先根据用户的问题在着法记录里定位他问的是哪一步，再作答；如果问题里的描述和记录对不上，就直说「记录里不是这样」，按记录说清楚实际情况。不要猜棋子走到了哪一格。\n\n回答用中文，控制在 150 字以内，不要重复同一句话或同一个短语，不要列太多条目。描述任何一步时禁止使用 Nxd2、Bxd2、Qxd2、Nxf4 这类国际棋谱缩写，也禁止 O-O 这类符号，一律写成中文口语：「马走到 d2，吃掉小兵」——先说棋子的中文名（王、后、车、象、马、兵），再说走到哪个格子（保留 a-h 与 1-8 的坐标），如果这步吃了子，要说清楚吃掉的是什么棋子；没吃子就不提。禁止使用 queen、king、rook、bishop、knight、pawn 等英文棋子名。不要写「那格的棋子」这种含糊说法。不要用 Markdown 加粗标记（**）。如果用户问「下一步走什么好」，只给建议，不替用户落子。如果用户问的是已撤回的变化，要明确说那步已经不在当前主线。'
       },
       {
         role: 'user',
-        content: `当前局面 FEN：${currentFen || ''}\n当前主线着法：${activeText}\n已撤回的变化：${withdrawnText}\n\n${focusText}\n\n最近对话：\n${historyText}\n\n用户这次的问题：${cleanQuestion}`
+        content: `当前局面 FEN：${currentFen || ''}\n\n着法记录（按时间顺序，这是唯一事实依据）：\n${lineText || '（开局，还没有走子）'}\n\n已撤回的变化：${withdrawnText}\n\n${focusText}\n\n最近对话：\n${historyText}\n\n用户这次的问题：${cleanQuestion}`
       }
     ]
 
     try {
-      const completion = await callWithFallback(messages, usedModel)
+      const completion = await callWithFallback(messages, usedModel, 0.4)
       res.json({
-        answer: completion.text.trim(),
+        answer: trimRepeatedText(completion.text),
         source: 'llm',
         model: completion.model,
         switchNotice: completion.switchedFrom
