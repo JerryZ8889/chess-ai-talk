@@ -9,6 +9,7 @@ import { userHeaders } from '../lib/session.js'
 import {
   ROOT_ID,
   addNode,
+  buildGameAt,
   getActiveNodes,
   getUndoTargetId,
   getWithdrawnNodes,
@@ -19,6 +20,22 @@ import {
 
 // 本机兜底存档按「人 + 对局」分开，两个人在同一台设备上用也不会串
 const localStateKey = (userId, gameId) => `chess-ai-talk-state-v2:${userId}:${gameId}`
+// 云端读不到时，隔多久再读一次
+const CLOUD_RETRY_MS = 15_000
+
+function readLocalMeta(key) {
+  try {
+    const meta = JSON.parse(localStorage.getItem(key) || 'null')
+    if (meta && typeof meta.changedAt === 'number') return { dirty: Boolean(meta.dirty), changedAt: meta.changedAt }
+  } catch {
+    // 读坏了就当本机没有没传的改动
+  }
+  return { dirty: false, changedAt: 0 }
+}
+
+function writeLocalMeta(key, meta) {
+  localStorage.setItem(key, JSON.stringify(meta))
+}
 const MODEL_STORAGE_KEY = 'chess-ai-talk-model'
 // 下拉框顺序：DeepSeek（首选）→ GPT-OSS → 三个 NVIDIA 试用模型 → Gemini。实际列出哪些由后台按密钥决定
 const MODEL_OPTIONS = [
@@ -84,9 +101,13 @@ function newStep({ parentId, move, fenBefore, fenAfter, ply, privateNote, source
 // 一局棋的页面。换一局时由外层用 key 整个重建，所以这里的 gameId 不会变。
 export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, onForbidden }) {
   const storageKey = localStateKey(user.id, gameId)
+  const metaKey = `${storageKey}:meta`
   const [state, setState] = useState(() => loadState(storageKey))
   const [cloudReady, setCloudReady] = useState(false)
   const savedJsonRef = useRef(null) // 云端现在那份的内容，用来判断要不要再存
+  const localJsonRef = useRef(null) // 本机现在那份的内容，用来判断这次是不是真改了
+  const saveChainRef = useRef(Promise.resolve()) // 云端保存排队按顺序发，旧的不会后到把新的盖掉
+  const pendingSaveRef = useRef(null) // 等着发、还没发出去的那次保存
   const [selectedSquare, setSelectedSquare] = useState(null)
   const [dragSource, setDragSource] = useState(null)
   const [promotion, setPromotion] = useState(null)
@@ -111,13 +132,26 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
   const [error, setError] = useState('')
   // 模型切换弹窗：{ lines: [...] }，每换一次模型加一行，点「确定」才关
   const [notice, setNotice] = useState(null)
-  // 这会儿实际在想的是哪个模型（换模型接手时和下拉框不一样）
+  // 这会儿实际在想棋的是哪个模型（换模型接手时和下拉框不一样）；只管走棋，回答问题不动它
   const [workingModel, setWorkingModel] = useState(null)
+  // 这次想棋开始时下拉框里的模型和难度。想棋中途换了下拉框，这次照旧用原来的想完，下一步才用新的；
+  // 想用新的马上重想，点「重试 AI」（只有换过、而且和正在想的不一样时才能点）
+  const [aiRunSettings, setAiRunSettings] = useState(null)
+  // 下拉框现在选的模型。模型没成、换别的接手成功时，用它判断用户中途有没有自己换过
+  const modelRef = useRef(model)
+  modelRef.current = model
+  // 这次打开页面后，让 AI 走棋没走成（额度用完、出错、给了不合法的棋）。
+  // 用来区分「黑方暂停」的原因：确实没走成，还是只是还没走（比如 AI 想到一半你离开了这局）
+  const [aiFailed, setAiFailed] = useState(false)
   // 正在进行的这次 AI 走棋：悔棋时用它掐掉请求；过时的那次回来什么都不做
   const aiRunRef = useRef(null)
 
   const currentNode = state.nodes[state.currentId]
-  const game = useMemo(() => new Chess(currentNode.fenAfter), [currentNode.fenAfter])
+  // 带完整历史的对局，才判得出「三次重复」
+  const game = useMemo(
+    () => buildGameAt(Chess, state.nodes, state.currentId),
+    [state.nodes, state.currentId]
+  )
   const gameOver = game.isGameOver()
   const activeNodes = useMemo(() => getActiveNodes(state), [state])
   const withdrawnNodes = useMemo(() => getWithdrawnNodes(state), [state])
@@ -133,63 +167,102 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
     return [...new Set(g.moves({ square: moveSource, verbose: true }).map((m) => m.to))]
   }, [moveSource, currentNode.fenAfter, gameOver])
 
+  // 本机存档。另记一笔：本机有没有还没传上云端的改动（dirty）、最后一次改是什么时候（changedAt），
+  // 打开这局时拿它和云端那份比谁新（见 DESIGN.md 分支八）
   useEffect(() => {
-    localStorage.setItem(storageKey, JSON.stringify(state))
-  }, [state, storageKey])
+    const json = JSON.stringify(state)
+    localStorage.setItem(storageKey, json)
+    if (localJsonRef.current === null || json === localJsonRef.current) {
+      localJsonRef.current = json // 刚打开、内容没变：不动那笔记录
+      return
+    }
+    localJsonRef.current = json
+    writeLocalMeta(metaKey, { dirty: json !== savedJsonRef.current, changedAt: Date.now() })
+  }, [state, storageKey, metaKey])
 
+  // 读云端那份。读不到（断网、后台出错）就隔一会儿再读；读到之前不往云端存，免得拿本机旧档盖掉云端新档
   useEffect(() => {
     let cancelled = false
+    let retryTimer = null
     setCloudReady(false)
 
-    fetch(`/api/game/${encodeURIComponent(gameId)}`, { headers: userHeaders(user) })
-      .then(async (response) => {
-        if (response.status === 404) return null
-        if (response.status === 403 || response.status === 401) {
-          // 不是自己的对局：不读、不存，回到对局列表
-          cancelled = true
-          onForbidden()
-          return null
-        }
-        if (!response.ok) throw new Error('读取云端对局失败')
-        const data = await response.json()
-        return data.state
-      })
-      .then((remoteState) => {
-        if (cancelled) return
-        const normalized = remoteState ? normalizeState(remoteState) : null
-        if (normalized) {
-          savedJsonRef.current = JSON.stringify(normalized)
-          setState(normalized)
-        }
-      })
-      .catch(() => {})
-      .finally(() => {
-        if (!cancelled) setCloudReady(true)
-      })
+    const load = () => {
+      fetch(`/api/game/${encodeURIComponent(gameId)}`, { headers: userHeaders(user) })
+        .then(async (response) => {
+          if (response.status === 404) return { found: false }
+          if (response.status === 403 || response.status === 401) {
+            // 不是自己的对局：不读、不存，回到对局列表
+            cancelled = true
+            onForbidden()
+            return null
+          }
+          if (!response.ok) throw new Error('读取云端对局失败')
+          const data = await response.json()
+          return { found: true, state: data.state, updatedAt: data.updatedAt }
+        })
+        .then((result) => {
+          if (cancelled || !result) return
+          const normalized = result.found ? normalizeState(result.state) : null
+          if (normalized) {
+            savedJsonRef.current = JSON.stringify(normalized)
+            // 本机有还没传上去的改动，而且改得比云端那份晚：以本机为准，下面的自动保存会把它补传上去。
+            // 否则以云端为准（比如在别的设备上接着下过）
+            const meta = readLocalMeta(metaKey)
+            const cloudTime = Date.parse(result.updatedAt || '') || 0
+            if (!(meta.dirty && meta.changedAt > cloudTime)) setState(normalized)
+          }
+          setCloudReady(true)
+        })
+        .catch(() => {
+          if (!cancelled) retryTimer = setTimeout(load, CLOUD_RETRY_MS)
+        })
+    }
+    load()
 
     return () => {
       cancelled = true
+      clearTimeout(retryTimer)
     }
   }, [gameId, user]) // eslint-disable-line react-hooks/exhaustive-deps
 
+  function pushToCloud(snapshot, json) {
+    saveChainRef.current = saveChainRef.current.then(() =>
+      fetch('/api/game', {
+        method: 'POST',
+        headers: userHeaders(user, { 'Content-Type': 'application/json' }),
+        body: JSON.stringify({ id: gameId, state: snapshot })
+      })
+        .then((response) => {
+          if (!response.ok) return
+          savedJsonRef.current = json
+          // 传上去的就是本机现在这份：本机不再有没传的改动
+          if (json === localJsonRef.current) {
+            writeLocalMeta(metaKey, { ...readLocalMeta(metaKey), dirty: false })
+          }
+        })
+        .catch(() => {})
+    )
+  }
+
   useEffect(() => {
+    pendingSaveRef.current = null
     if (!cloudReady) return undefined
     // 内容和云端那份一样就不存：只是打开看看，不该把「最后更新」时间改掉（对局列表按它排序）
     const json = JSON.stringify(state)
     if (json === savedJsonRef.current) return undefined
+    pendingSaveRef.current = { state, json }
     const timer = setTimeout(() => {
-      fetch('/api/game', {
-        method: 'POST',
-        headers: userHeaders(user, { 'Content-Type': 'application/json' }),
-        body: JSON.stringify({ id: gameId, state })
-      })
-        .then((response) => {
-          if (response.ok) savedJsonRef.current = json
-        })
-        .catch(() => {})
+      pendingSaveRef.current = null
+      pushToCloud(state, json)
     }, 400)
     return () => clearTimeout(timer)
-  }, [state, gameId, cloudReady, user])
+  }, [state, gameId, cloudReady, user]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  // 离开这局时还有没发出去的保存，马上发：不然刚走的那步要等下次打开这局才补传，列表里也看不到
+  useEffect(() => () => {
+    const pending = pendingSaveRef.current
+    if (pending) pushToCloud(pending.state, pending.json)
+  }, []) // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
     fetch('/api/health')
@@ -232,7 +305,8 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
     let firstReason = null
     for (let i = 0; i < chain.length; i += 1) {
       const current = chain[i]
-      setWorkingModel(current)
+      // 棋盘上方写的是在想棋的模型；回答问题和走棋分开，回答换模型不改它
+      if (kind === 'move') setWorkingModel(current)
       let data
       try {
         const response = await fetch(`/api/${kind}`, {
@@ -250,7 +324,8 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
       }
       if (signal?.aborted) return null
       if (!data.failure) {
-        if (i > 0 && firstReason !== 'timeout') setModel(current)
+        // 用户中途自己换过下拉框，就以用户选的为准，不拿接手的模型盖掉
+        if (i > 0 && firstReason !== 'timeout' && modelRef.current === model) setModel(current)
         return data
       }
       if (i === 0) firstReason = data.failure.reason
@@ -310,7 +385,8 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
 
   async function runAI(baseState) {
     const baseNode = baseState.nodes[baseState.currentId]
-    const g = new Chess(baseNode.fenAfter)
+    // 带历史重走，你这步造成三次重复时就不再让 AI 走
+    const g = buildGameAt(Chess, baseState.nodes, baseState.currentId)
     if (g.isGameOver()) return
 
     const legal = serializeMoves(g.moves({ verbose: true }))
@@ -320,14 +396,17 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
     const run = new AbortController()
     aiRunRef.current = run
     setThinking(true)
+    setAiRunSettings({ model, difficulty: effectiveDifficulty })
+    setAiFailed(false)
     setError('')
     let response
 
-    const history = getActiveNodes(baseState).map((node) => node.san).slice(-8)
+    // 整局着法都给（以前只给最近 8 步）：模型训练时读惯了整局棋谱，见 DESIGN.md 分支二「走棋提示词怎么写」
+    const moves = getActiveNodes(baseState).map((node) => node.san)
     const data = await askModels('move', (useModel) => ({
       fen: baseNode.fenAfter,
       legalMoves: legal,
-      history,
+      moves,
       model: useModel,
       difficulty: effectiveDifficulty
     }), run.signal)
@@ -335,6 +414,7 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
     if (run.signal.aborted) return
     aiRunRef.current = null
     if (!data?.move) {
+      setAiFailed(true)
       setThinking(false)
       return
     }
@@ -346,6 +426,7 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
 
     if (!chosen) {
       setError('AI 给出的着法不在合法清单里，棋局先停在这里。')
+      setAiFailed(true)
       setThinking(false)
       return
     }
@@ -368,6 +449,10 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
       })
       aiNode.legalMoves = legal
       if (response.fallbackReason) aiNode.fallbackReason = response.fallbackReason
+      // 记下是哪个模型、什么档位走的这步，花了多少 token：以后核对提示词改动的效果和花费
+      aiNode.model = response.model || null
+      aiNode.difficulty = effectiveDifficulty
+      if (response.usage) aiNode.usage = response.usage
 
       setState((prev) => {
         if (prev.currentId !== baseNode.id) return prev
@@ -405,9 +490,9 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
     return tryUserMove(sourceSquare, targetSquare)
   }
 
-  // AI 思考时也能悔棋：掐掉这次请求，撤回你刚走的那步
+  // AI 思考时也能悔棋：掐掉这次请求，撤回你刚走的那步。
+  // 回答问题和走棋是分开的：AI 在回答时也能悔棋，回答照常进行、不打断
   function handleUndo() {
-    if (sending) return
     const target = getUndoTargetId(state)
     if (!target) return
     if (aiRunRef.current) {
@@ -419,6 +504,7 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
     setState((prev) => ({ ...prev, currentId: target }))
     setSelectedSquare(null)
     setDragSource(null)
+    setAiFailed(false)
     setError('')
   }
 
@@ -476,12 +562,25 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
   }
 
   const needsAI = !thinking && !gameOver && game.turn() === 'b'
+  // 想棋时「重试 AI」显示但灰着；下拉框换了模型或难度、而且和正在想的不一样，才能点：打断这次，用新的重想
+  const settingsChanged = Boolean(aiRunSettings) && (
+    effectiveDifficulty !== aiRunSettings.difficulty ||
+    (model !== aiRunSettings.model && model !== workingModel)
+  )
+  const retryEnabled = needsAI || (thinking && settingsChanged)
 
   let statusText = '轮到你走'
   if (thinking) statusText = `黑方正在思考…（${modelLabel(workingModel || model)}）`
-  else if (needsAI) statusText = '黑方暂停：额度用完或出错了，点「重试 AI」'
+  else if (needsAI) {
+    statusText = aiFailed
+      ? '黑方暂停：额度用完或出错了，点「重试 AI」'
+      : '黑方还没走，点「重试 AI」让它走这一步'
+  }
   else if (game.isCheckmate()) statusText = game.turn() === 'w' ? '你被将死了' : '你将死了 AI'
   else if (game.isStalemate()) statusText = '逼和，棋局结束'
+  else if (game.isThreefoldRepetition()) statusText = '同一个局面出现了三次，和棋'
+  else if (game.isInsufficientMaterial()) statusText = '双方剩下的子都将不死对方，和棋'
+  else if (game.isDrawByFiftyMoves()) statusText = '连着 50 个回合没吃子、没动兵，和棋'
   else if (game.isDraw()) statusText = '和棋'
   else if (game.inCheck()) statusText = game.turn() === 'w' ? '你被将军' : 'AI 被将军'
 
@@ -497,13 +596,19 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
           <p>你执白先走，AI 执黑。一边下棋，一边讨论。</p>
         </div>
         <div className="top-actions">
-          {needsAI && (
-            <button type="button" className="primary" onClick={() => runAI(state)} disabled={sending}>
+          {(needsAI || thinking) && (
+            <button
+              type="button"
+              className="primary"
+              onClick={() => runAI(state)}
+              disabled={!retryEnabled}
+              title={thinking && !retryEnabled ? '在下拉框换了模型或难度以后，可以点这里打断，用新的重新想' : undefined}
+            >
               <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M20 11a8 8 0 1 0-2.3 5.7" /><path d="M20 5v6h-6" /></svg>
               重试 AI
             </button>
           )}
-          <button type="button" onClick={handleUndo} disabled={sending || activeNodes.length === 0}>
+          <button type="button" onClick={handleUndo} disabled={activeNodes.length === 0}>
             <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M9 14 4 9l5-5" /><path d="M4 9h10.5a5.5 5.5 0 0 1 0 11H11" /></svg>
             悔棋
           </button>
@@ -518,7 +623,7 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
 
       {error && <div className="error-banner">{error}</div>}
       {mode === 'offline' && (
-        <div className="error-banner">后台没连上。先运行 npm run dev 或 npm start。</div>
+        <div className="error-banner">连不上网站后台，AI 暂时不能走棋和回答。检查一下网络，再刷新页面。</div>
       )}
 
       <div className="layout">
@@ -567,7 +672,6 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
           onModelChange={setModel}
           difficulty={effectiveDifficulty}
           onDifficultyChange={setDifficulty}
-          difficultyLocked={thinking || sending}
           mediumOnly={modelMediumOnly}
           trialModel={trialModels.includes(model)}
         />

@@ -108,12 +108,24 @@ export function stepLabel(node) {
   return `第 ${node.moveNumber} 回合 ${side} ${node.san}`
 }
 
-export function buildActiveGame(Chess, state) {
+// 从开局把走到 id 这一步的棋重走一遍，得到带完整历史的对局。
+// 判「三次重复」必须这样：只拿眼前一个局面建出来的对局，不知道之前出现过哪些局面，永远判不出重复。
+// 记录万一对不上（重走到某步走不通），退回只看眼前局面，至少不让页面崩掉。
+export function buildGameAt(Chess, nodes, id) {
+  const path = getPathToRoot(nodes, id).filter((node) => node.id !== ROOT_ID)
   const game = new Chess()
-  for (const node of getActiveNodes(state)) {
-    game.move({ from: node.from, to: node.to, promotion: node.promotion || undefined })
+  try {
+    for (const node of path) {
+      game.move({ from: node.from, to: node.to, promotion: node.promotion || undefined })
+    }
+    return game
+  } catch {
+    return new Chess(nodes[id]?.fenAfter || START_FEN)
   }
-  return game
+}
+
+export function buildActiveGame(Chess, state) {
+  return buildGameAt(Chess, state.nodes, state.currentId)
 }
 
 export function normalizeState(parsed) {

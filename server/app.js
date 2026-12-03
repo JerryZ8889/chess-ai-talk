@@ -6,6 +6,7 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@supabase/supabase-js'
 import { findUserById, findUserByName, publicUser } from './users.js'
+import { buildGameAt } from '../src/lib/gameTree.js'
 
 const app = express()
 const PORT = Number(process.env.PORT || 8787)
@@ -130,7 +131,8 @@ function summarizeGame(row) {
   const current = nodes[row.state?.currentId]
   if (!current || !current.ply) return null // 一步没走的局不列出来
 
-  const game = new Chess(current.fenAfter)
+  // 从开局重走一遍：只看眼前局面判不出「三次重复」
+  const game = buildGameAt(Chess, nodes, row.state.currentId)
   let status = game.turn() === 'w' ? 'turn' : 'paused'
   if (game.isCheckmate()) status = game.turn() === 'w' ? 'lost' : 'won'
   else if (game.isDraw()) status = 'draw'
@@ -376,13 +378,26 @@ function describeRecentFacts(steps) {
   return out.join('\n\n')
 }
 
-// 模型偶发陷入同一短语的循环，截断尾部重复
+// 模型偶发陷入循环（「后 d5‑后 d5‑…」，或整句整句地重复），从第二遍开始截掉，不提示用户。
+// 不限制回答字数（Jerry 定）：没有循环的长回答一个字都不截。
+// 只把「含字或数字的片段」的连续重复当循环：表格分隔线「|--------|」这类纯符号不算，否则一画表格就被截掉。
+const SHORT_LOOP = /([\s\S]{2,14}?)\1{3,}/gu // 短语连着出现 4 次以上
+const LONG_LOOP = /([\s\S]{15,200}?)\1{2,}/gu // 一整句连着出现 3 次以上
+const HAS_WORD = /[\p{L}\p{N}]/u
+
+function firstLoop(text, pattern) {
+  for (const match of text.matchAll(pattern)) {
+    if (HAS_WORD.test(match[1])) return match
+  }
+  return null
+}
+
 function trimRepeatedText(text) {
   let s = String(text || '').trim()
-  if (s.length > 1200) s = s.slice(0, 1200)
-  const match = s.match(/(.{2,14}?)\1{3,}/)
-  if (match) {
-    s = s.slice(0, match.index + match[1].length).trim()
+  const loops = [firstLoop(s, SHORT_LOOP), firstLoop(s, LONG_LOOP)].filter(Boolean)
+  if (loops.length) {
+    const loop = loops.reduce((a, b) => (a.index <= b.index ? a : b))
+    s = s.slice(0, loop.index + loop[1].length).trim()
     if (s && !/[。！？.!?]$/.test(s)) s += '。'
   }
   return s
@@ -481,6 +496,11 @@ async function callLLM(messages, model, temperature, effort, deadline, cancelSig
   const content = data?.choices?.[0]?.message?.content
   if (!content) throw modelFailure(chosenModel, 'empty', '这次没有给出结果')
   const result = { text: String(content) }
+  // 这次花了多少 token（发过去的 / 模型想加写的），跟着走棋记进对局，用来核对提示词改动多花了多少
+  const usage = data?.usage
+  if (usage && (typeof usage.prompt_tokens === 'number' || typeof usage.completion_tokens === 'number')) {
+    result.usage = { prompt: Number(usage.prompt_tokens) || 0, completion: Number(usage.completion_tokens) || 0 }
+  }
   const details = data?.usage?.prompt_tokens_details
   if (details && typeof details.cached_tokens === 'number') {
     result.cache = {
@@ -489,6 +509,62 @@ async function callLLM(messages, model, temperature, effort, deadline, cancelSig
     }
   }
   return result
+}
+
+// ---------- 走棋提示词（2026-12-03 改，依据和取舍见 DESIGN.md 分支二「走棋提示词怎么写」） ----------
+// 三处改动，各自独立，哪条实测不好可以单独撤：
+// ① 整局棋谱代替「最近 8 步」，用模型训练时读惯的标准记法（gameRecordText）
+// ② 三个很短的示例（MOVE_EXAMPLES）
+// ③ 落子前自查一句（MOVE_SELF_CHECK）
+// 顺序按缓存友好排：不变的规则和示例在最前（系统消息）；只会往后加的棋谱在用户消息开头；
+// 每步都变的局面、能走的着法、重选提示放最后。
+const MOVE_RULES =
+  '你是国际象棋棋手，这一局你执黑，对手是用户（白方）；你们正在一边下棋一边聊天。用户会给你：本局到现在的完整棋谱（标准记法，白方先走）、当前局面 FEN、你这一步能走的全部着法清单。你只能从清单里选一步。只输出一个 JSON 对象，格式为 {"move":"UCI着法","note":"中文私有理由，不超过50字"}，不要输出其他文字。note 是你自己怎么想的，用第一人称「我」，且必须描述你在 move 字段里选中的那一步，不要说别的着法。棋谱用的是标准记法，但你写 note 时必须用中文口语，禁止 Nxd2、Bxd2 之类棋谱缩写：写成「马走到 d2，吃掉小兵」这样，先说棋子中文名，再说格子，若吃了子要说清吃掉的是什么；禁止使用 queen、king、rook、bishop、knight、pawn 等英文棋子名；不要用 Markdown 加粗标记。'
+const MOVE_SELF_CHECK =
+  '选定之前先自己检查一遍：走完这一步，对方能不能白吃掉我的子（这个子没有保护，或者会被比它便宜的子吃掉），能不能将军抽子或者将死我。有这种问题就换一步；实在避不开，选损失最小的。'
+// 示例只示范格式和想法；都核对过是合法的正常应着，示例里对方能吃的子都有保护
+const MOVE_EXAMPLES = [
+  '示例（不是这一局，只示范格式和想法）：',
+  '棋谱 1. e4 → {"move":"e7e5","note":"我走兵到 e5，跟你一起抢中心。"}',
+  '棋谱 1. e4 e5 2. Nf3 → {"move":"b8c6","note":"你的马盯着 e5，我把马跳到 c6 护住这个兵。"}',
+  '棋谱 1. d4 d5 2. c4 → {"move":"e7e6","note":"我走兵到 e6 撑住 d5；查过了，你吃 d5 我能用兵吃回。"}'
+].join('\n')
+const MOVE_SYSTEM_PROMPT = `${MOVE_RULES}\n\n${MOVE_SELF_CHECK}\n\n${MOVE_EXAMPLES}`
+
+// 把整局着法写成「1. e4 e5 2. Nf3 Nc6 …」。从开局重走一遍核对：走不通、或者走完和当前局面对不上，就返回 null，
+// 调用方退回只给最近 8 步（以前的做法），不让一份错的棋谱误导模型
+function gameRecordText(moves, fen) {
+  if (!Array.isArray(moves) || moves.length === 0) return '（还没走子）'
+  const chess = new Chess()
+  const parts = []
+  try {
+    for (const san of moves) {
+      const move = chess.move(String(san))
+      if (move.color === 'w') parts.push(`${chess.moveNumber()}. ${move.san}`)
+      else parts.push(move.san)
+    }
+  } catch {
+    return null
+  }
+  // 只比前四段（子的位置、轮到谁、易位权、过路兵）：步数计数不影响走棋
+  const head = (text) => String(text || '').split(' ').slice(0, 4).join(' ')
+  return head(chess.fen()) === head(fen) ? parts.join(' ') : null
+}
+
+function buildMovePrompt({ fen, legalMoves, moves, lastError }) {
+  const side = legalMoves[0]?.color === 'w' ? '白方' : '黑方'
+  const moveList = legalMoves.map((m) => `- ${m.uci}（${m.san}）`).join('\n')
+  const record = gameRecordText(moves, fen)
+  const recordText = record !== null
+    ? `本局棋谱：${record}`
+    : `最近着法：${Array.isArray(moves) && moves.length ? moves.slice(-8).join(' ') : '（开局）'}`
+  return [
+    { role: 'system', content: MOVE_SYSTEM_PROMPT },
+    {
+      role: 'user',
+      content: `${recordText}\n\n当前局面 FEN：${fen}\n轮到 ${side} 走。\n\n合法着法清单：\n${moveList}\n\n${lastError ? `上一次你选的着法有问题：${lastError}。请重新选。\n` : ''}请选一步，并写一句用户暂时看不到的私有理由。`
+    }
+  ]
 }
 
 function mockMove(legalMoves) {
@@ -527,7 +603,9 @@ function mockChat({ question }) {
 
 app.post('/api/move', async (req, res) => {
   try {
-    const { fen, legalMoves, history, retryNote, model, difficulty } = req.body || {}
+    // moves：整局着法（标准记法）。history 是旧网页传的最近 8 步，留着兼容
+    const { fen, legalMoves, moves, history, retryNote, model, difficulty } = req.body || {}
+    const line = Array.isArray(moves) ? moves : Array.isArray(history) ? history : []
     const usedModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
     const deadline = Date.now() + REQUEST_BUDGET_MS
     // 网页断开（用户在 AI 思考时悔棋）就停掉对模型的请求
@@ -549,29 +627,23 @@ app.post('/api/move', async (req, res) => {
     let attempts = 0
     let lastError = retryNote || ''
     let failure = null
+    // 两次都算上：第一次选了不合法的棋、重选一次，花的 token 是两次加起来
+    const usedTokens = { prompt: 0, completion: 0 }
+    let hasUsage = false
 
     if (MODE === 'llm') {
       // 同一个模型最多试两次：只有「选了不合法的棋 / 格式不对」才再给一次机会；
       // 额度、太忙、超时这类直接如实报告，由网页决定换谁
       while (attempts < 2) {
         attempts += 1
-        const side = legalMoves[0]?.color === 'w' ? '白方' : '黑方'
-        const moveList = legalMoves
-          .map((m) => `- ${m.uci}（${m.san}）`)
-          .join('\n')
-        const recent = Array.isArray(history) ? history.slice(-8).join(' ') : '（开局）'
-        const messages = [
-          {
-            role: 'system',
-            content: '你是国际象棋棋手，这一局你执黑，对手是用户（白方）；你们正在一边下棋一边聊天。你只能从用户给出的合法着法清单里选一步。只输出一个 JSON 对象，格式为 {"move":"UCI着法","note":"中文私有理由，不超过50字"}，不要输出其他文字。note 是你自己怎么想的，用第一人称「我」，且必须描述你在 move 字段里选中的那一步，不要说别的着法。例如「我走兵到 e4，先占中心，再防住他后面的斜线」。描述走子必须用中文口语，禁止 Nxd2、Bxd2 之类棋谱缩写：写成「马走到 d2，吃掉小兵」这样，先说棋子中文名，再说格子，若吃了子要说清吃掉的是什么；禁止使用 queen、king、rook、bishop、knight、pawn 等英文棋子名；不要用 Markdown 加粗标记。'
-          },
-          {
-            role: 'user',
-            content: `当前局面 FEN：${fen}\n轮到 ${side} 走。\n最近着法：${recent}\n\n合法着法清单：\n${moveList}\n\n${lastError ? `上一次你选的着法有问题：${lastError}。请重新选。\n` : ''}请选一步，并写一句用户暂时看不到的私有理由。`
-          }
-        ]
+        const messages = buildMovePrompt({ fen, legalMoves, moves: line, lastError })
         try {
           const completion = await callLLM(messages, usedModel, 0.7, effortFor(usedModel, difficulty), deadline, cancel.signal)
+          if (completion.usage) {
+            hasUsage = true
+            usedTokens.prompt += completion.usage.prompt
+            usedTokens.completion += completion.usage.completion
+          }
           let parsed
           try {
             parsed = extractJson(completion.text)
@@ -602,7 +674,8 @@ app.post('/api/move', async (req, res) => {
             move: chosen.uci,
             note: cleanNote(rawNote, actualMove),
             source: 'llm',
-            attempts
+            attempts,
+            usage: hasUsage ? usedTokens : null
           }
           break
         } catch (error) {
@@ -715,4 +788,4 @@ if (process.env.VERCEL !== '1' && fs.existsSync(distDir)) {
 export default app
 
 // 单独导出给核对用：拿真实棋局跑一遍，看算出来的局面事实对不对
-export { describeRecentFacts, describeHttpError }
+export { describeRecentFacts, describeHttpError, trimRepeatedText, buildMovePrompt, gameRecordText }

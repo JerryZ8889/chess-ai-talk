@@ -46,7 +46,6 @@ export default function ChatPanel({
   onModelChange,
   difficulty,
   onDifficultyChange,
-  difficultyLocked,
   mediumOnly,
   trialModel
 }) {
@@ -121,12 +120,11 @@ export default function ChatPanel({
             <p>你问，我才答。整盘棋的来龙去脉我都记着。</p>
           </div>
           <div className="chat-tools">
-            <label className="model-switch" title="走棋和对话都使用这个模型">
+            <label className="model-switch" title="走棋和对话都使用这个模型。正在想棋或回答时换了，这次照旧用原来的，下一次才用新的">
               <span>模型</span>
               <select
                 value={model}
                 onChange={(event) => onModelChange(event.target.value)}
-                disabled={sending}
               >
                 {availableModels.map((id) => (
                   <option key={id} value={id} title={id}>
@@ -147,7 +145,6 @@ export default function ChatPanel({
               <select
                 value={difficulty}
                 onChange={(event) => onDifficultyChange(event.target.value)}
-                disabled={difficultyLocked}
               >
                 <option value="easy" disabled={mediumOnly}>初</option>
                 <option value="medium">中</option>
