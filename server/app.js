@@ -6,7 +6,9 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@supabase/supabase-js'
 import { findUserById, findUserByName, publicUser } from './users.js'
-import { buildGameAt } from '../src/lib/gameTree.js'
+import { moveEffects } from '../src/lib/chessAnalysis.js'
+import { readCoachFacts } from '../src/lib/coach.js'
+import { summarizeGame } from '../src/lib/gameStorage.js'
 
 const app = express()
 const PORT = Number(process.env.PORT || 8787)
@@ -41,7 +43,7 @@ const MODEL_CONFIG = {
     maxTokens: 30000,
     mediumOnly: true,
     timeoutMs: 240_000,
-    effortBody: () => ({ enable_thinking: true, reasoning_effort: 'high' })
+    effortBody: (effort) => ({ enable_thinking: true, reasoning_effort: effort === 'low' ? 'low' : 'high' })
   },
   'openai/gpt-oss-120b': { baseUrl: LLM_BASE_URL, apiKey: LLM_API_KEY, maxTokens: 8000, sendTemperature: true, effortBody: reasoningEffort },
   'z-ai/glm-5.3-flash': { baseUrl: NVIDIA_BASE_URL, apiKey: NVIDIA_API_KEY, maxTokens: 16000, trial: true, mediumOnly: true, timeoutMs: TRIAL_TIMEOUT_MS, effortBody: reasoningEffort },
@@ -125,31 +127,6 @@ function requireUser(req, res, next) {
   next()
 }
 
-// 列表卡片要的摘要：当前局面、上一步、第几回合、聊了几次、状态
-function summarizeGame(row) {
-  const nodes = row.state?.nodes || {}
-  const current = nodes[row.state?.currentId]
-  if (!current || !current.ply) return null // 一步没走的局不列出来
-
-  // 从开局重走一遍：只看眼前局面判不出「三次重复」
-  const game = buildGameAt(Chess, nodes, row.state.currentId)
-  let status = game.turn() === 'w' ? 'turn' : 'paused'
-  if (game.isCheckmate()) status = game.turn() === 'w' ? 'lost' : 'won'
-  else if (game.isDraw()) status = 'draw'
-
-  const messages = Array.isArray(row.state.messages) ? row.state.messages : []
-  return {
-    id: row.id,
-    fen: current.fenAfter,
-    lastMove: current.from ? { from: current.from, to: current.to } : null,
-    moveNumber: current.moveNumber,
-    chats: messages.filter((message) => message.role === 'user').length,
-    status,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at
-  }
-}
-
 app.get('/api/games', requireUser, async (req, res) => {
   if (!supabase) return res.status(503).json({ error: '云端保存还没有配置好' })
   try {
@@ -159,7 +136,9 @@ app.get('/api/games', requireUser, async (req, res) => {
       .eq('owner', req.user.id)
       .order('updated_at', { ascending: false })
     if (error) throw error
-    res.json({ games: (data || []).map(summarizeGame).filter(Boolean) })
+    res.json({ games: (data || []).map((row) => summarizeGame({
+      id: row.id, state: row.state || {}, createdAt: row.created_at, updatedAt: row.updated_at
+    })).filter(Boolean) })
   } catch (error) {
     res.status(500).json({ error: error instanceof Error ? error.message : '读取对局列表失败' })
   }
@@ -214,17 +193,6 @@ app.post('/api/game', requireUser, async (req, res) => {
     res.status(500).json({ error: error instanceof Error ? error.message : '保存云端对局失败' })
   }
 })
-
-function extractJson(text) {
-  const cleaned = String(text || '')
-    .replace(/^```(?:json)?\s*/i, '')
-    .replace(/\s*```$/, '')
-    .trim()
-  const start = cleaned.indexOf('{')
-  const end = cleaned.lastIndexOf('}')
-  if (start < 0 || end <= start) throw new Error('模型没有返回规定格式')
-  return JSON.parse(cleaned.slice(start, end + 1))
-}
 
 const PIECE_CN = { p: '兵', n: '马', b: '象', r: '车', q: '后', k: '王' }
 
@@ -435,13 +403,14 @@ function describeHttpError(status, code, message) {
 
 // 只用这一个模型试一次。换不换模型由网页决定（每换一次都能马上告诉用户）
 // cancelSignal：网页不等了（用户在 AI 思考时悔棋）就跟着停，不再白耗模型额度
-async function callLLM(messages, model, temperature, effort, deadline, cancelSignal) {
+async function callLLM(messages, model, temperature, effort, deadline, cancelSignal, { maxTokens } = {}) {
   const chosenModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
   const config = MODEL_CONFIG[chosenModel]
   // 这次最多等多久：模型自己的时限和整个请求剩下的时间，取短的
   const waitMs = Math.min(config.timeoutMs || NORMAL_TIMEOUT_MS, deadline - Date.now())
   const slowError = () => modelFailure(chosenModel, 'timeout', `等待超时（${Math.round(waitMs / 1000)} 秒）`)
   if (waitMs < 5000) throw slowError()
+  cancelSignal?.throwIfAborted()
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), waitMs)
   const onCancel = () => controller.abort()
@@ -460,7 +429,7 @@ async function callLLM(messages, model, temperature, effort, deadline, cancelSig
         model: chosenModel,
         messages,
         ...(config.sendTemperature ? { temperature } : {}),
-        max_tokens: config.maxTokens,
+        max_tokens: maxTokens || config.maxTokens,
         ...config.effortBody(effort)
       })
     })
@@ -511,88 +480,6 @@ async function callLLM(messages, model, temperature, effort, deadline, cancelSig
   return result
 }
 
-// ---------- 走棋提示词（2026-12-03 改，依据和取舍见 DESIGN.md 分支二「走棋提示词怎么写」） ----------
-// 三处改动，各自独立，哪条实测不好可以单独撤：
-// ① 整局棋谱代替「最近 8 步」，用模型训练时读惯的标准记法（gameRecordText）
-// ② 三个很短的示例（MOVE_EXAMPLES）
-// ③ 落子前自查一句（MOVE_SELF_CHECK）
-// 顺序按缓存友好排：不变的规则和示例在最前（系统消息）；只会往后加的棋谱在用户消息开头；
-// 每步都变的局面、能走的着法、重选提示放最后。
-const MOVE_RULES =
-  '你是国际象棋棋手，这一局你执黑，对手是用户（白方）；你们正在一边下棋一边聊天。用户会给你：本局到现在的完整棋谱（标准记法，白方先走）、当前局面 FEN、你这一步能走的全部着法清单。你只能从清单里选一步。只输出一个 JSON 对象，格式为 {"move":"UCI着法","note":"中文私有理由，不超过50字"}，不要输出其他文字。note 是你自己怎么想的，用第一人称「我」，且必须描述你在 move 字段里选中的那一步，不要说别的着法。棋谱用的是标准记法，但你写 note 时必须用中文口语，禁止 Nxd2、Bxd2 之类棋谱缩写：写成「马走到 d2，吃掉小兵」这样，先说棋子中文名，再说格子，若吃了子要说清吃掉的是什么；禁止使用 queen、king、rook、bishop、knight、pawn 等英文棋子名；不要用 Markdown 加粗标记。'
-const MOVE_SELF_CHECK =
-  '选定之前先自己检查一遍：走完这一步，对方能不能白吃掉我的子（这个子没有保护，或者会被比它便宜的子吃掉），能不能将军抽子或者将死我。有这种问题就换一步；实在避不开，选损失最小的。'
-// 示例只示范格式和想法；都核对过是合法的正常应着，示例里对方能吃的子都有保护
-const MOVE_EXAMPLES = [
-  '示例（不是这一局，只示范格式和想法）：',
-  '棋谱 1. e4 → {"move":"e7e5","note":"我走兵到 e5，跟你一起抢中心。"}',
-  '棋谱 1. e4 e5 2. Nf3 → {"move":"b8c6","note":"你的马盯着 e5，我把马跳到 c6 护住这个兵。"}',
-  '棋谱 1. d4 d5 2. c4 → {"move":"e7e6","note":"我走兵到 e6 撑住 d5；查过了，你吃 d5 我能用兵吃回。"}'
-].join('\n')
-const MOVE_SYSTEM_PROMPT = `${MOVE_RULES}\n\n${MOVE_SELF_CHECK}\n\n${MOVE_EXAMPLES}`
-
-// 把整局着法写成「1. e4 e5 2. Nf3 Nc6 …」。从开局重走一遍核对：走不通、或者走完和当前局面对不上，就返回 null，
-// 调用方退回只给最近 8 步（以前的做法），不让一份错的棋谱误导模型
-function gameRecordText(moves, fen) {
-  if (!Array.isArray(moves) || moves.length === 0) return '（还没走子）'
-  const chess = new Chess()
-  const parts = []
-  try {
-    for (const san of moves) {
-      const move = chess.move(String(san))
-      if (move.color === 'w') parts.push(`${chess.moveNumber()}. ${move.san}`)
-      else parts.push(move.san)
-    }
-  } catch {
-    return null
-  }
-  // 只比前四段（子的位置、轮到谁、易位权、过路兵）：步数计数不影响走棋
-  const head = (text) => String(text || '').split(' ').slice(0, 4).join(' ')
-  return head(chess.fen()) === head(fen) ? parts.join(' ') : null
-}
-
-function buildMovePrompt({ fen, legalMoves, moves, lastError }) {
-  const side = legalMoves[0]?.color === 'w' ? '白方' : '黑方'
-  const moveList = legalMoves.map((m) => `- ${m.uci}（${m.san}）`).join('\n')
-  const record = gameRecordText(moves, fen)
-  const recordText = record !== null
-    ? `本局棋谱：${record}`
-    : `最近着法：${Array.isArray(moves) && moves.length ? moves.slice(-8).join(' ') : '（开局）'}`
-  return [
-    { role: 'system', content: MOVE_SYSTEM_PROMPT },
-    {
-      role: 'user',
-      content: `${recordText}\n\n当前局面 FEN：${fen}\n轮到 ${side} 走。\n\n合法着法清单：\n${moveList}\n\n${lastError ? `上一次你选的着法有问题：${lastError}。请重新选。\n` : ''}请选一步，并写一句用户暂时看不到的私有理由。`
-    }
-  ]
-}
-
-function mockMove(legalMoves) {
-  const scored = legalMoves.map((move) => {
-    let score = 0
-    const flags = String(move.flags || '')
-    if (flags.includes('c') || flags.includes('e')) score += 6
-    if (flags.includes('p')) score += 8
-    const san = String(move.san || '')
-    if (san.includes('#')) score += 100
-    else if (san.includes('+')) score += 4
-    const to = String(move.to || '')
-    if (to.length >= 2) {
-      const file = to.charCodeAt(0) - 97
-      const rank = Number(to[1]) - 1
-      score += 3 - (Math.abs(file - 3.5) + Math.abs(rank - 3.5)) * 0.5
-    }
-    return { move, score }
-  })
-  scored.sort((a, b) => b.score - a.score)
-  const chosen = scored[0]?.move || legalMoves[0]
-  return {
-    move: chosen.uci,
-    note: `我走 ${chosen.san}，先把子力往中心放，同时不把王前的掩护拆开。`,
-    source: 'mock'
-  }
-}
-
 function mockChat({ question }) {
   const q = String(question || '').trim()
   if (/下一步|怎么走|建议|走什么|该走/.test(q)) {
@@ -601,106 +488,69 @@ function mockChat({ question }) {
   return '我记着这盘棋的每一步。你可以直接问我哪一步为什么那么走，或者把这好几步连起来问。'
 }
 
-app.post('/api/move', async (req, res) => {
+app.post('/api/move', (_req, res) => {
+  res.status(410).json({ error: '走棋已移到浏览器，请刷新页面后继续' })
+})
+
+const COACH_RULES = `你是中文国际象棋教练。对局中可以用黑方第一人称交流，练习中称白方和黑方。
+根据程序核对过的局面和短变化回答。区分已发生的着法与可能的变化，区分合法、受保护和会被吃回。
+可以解释走法的效果、威胁、防守、出子、子力配合、开放线路和可复用的检查方法。不要假装知道引擎或棋手当时的真实动机。
+走法、棋子、吃子、升变、将军和将死都以给出的事实或变化为准。不添加未经核对的新变着。两步接近时可以说明都可行。
+用中文棋子名称和格子，避免棋谱缩写、Markdown 标记和泛泛的称赞。同一事实只说一次。`
+
+app.post('/api/coach', requireUser, async (req, res) => {
+  const payload = req.body || {}
+  const question = typeof payload.question === 'string' ? payload.question.trim() : ''
+  const automatic = payload.intent === 'turn'
+  if (!['turn', 'question', 'exercise'].includes(payload.intent) || question.length > 1500 || (!automatic && !question)) {
+    return res.status(400).json({ error: '讲解请求不完整' })
+  }
+  const facts = readCoachFacts(payload)
+  if (!facts || (automatic && facts.actual?.color !== 'b')) {
+    return res.status(400).json({ error: '棋谱或讲解局面无效' })
+  }
+  if (MODE !== 'llm') return res.status(503).json({ error: '当前使用程序分析' })
+  const cancel = new AbortController()
+  res.on('close', () => {
+    if (!res.writableEnded) cancel.abort()
+  })
+
+  const history = facts.history.map((move, index) => `第 ${Math.floor(index / 2) + 1} 回合${move.color === 'w' ? '白' : '黑'}方 ${moveCn(move)}`).join('\n')
+  const details = [
+    facts.withdrawn ? '正在讨论已撤回的分支。' : '',
+    facts.actual ? `讲解锚点是该步落子前。实战走法：${moveCn(facts.actual)}。` : '讲解锚点是最后一步走完后的当前局面。',
+    positionFacts(facts.game, { withLegalMoves: true }),
+    ...(facts.actual ? moveEffects(facts.actual) : []),
+    facts.actual ? `实战落子后：${positionFacts(new Chess(facts.actual.after), { withLegalMoves: false })}` : '',
+    facts.alternative ? `玩家提到的合法假设：${moveCn(facts.alternative)}。` : '',
+    facts.bestLine ? `比较的第一种走法：${facts.bestLine.text}。` : '',
+    facts.playedLine ? `比较的第二种走法：${facts.playedLine.text}。` : '',
+    facts.verdict === 'close' ? '两条比较着法的评估接近。' : '',
+    facts.verdict === 'miss' || facts.verdict === 'mate' ? '第一种走法明显更好。' : '',
+    facts.reverse === 'miss' || facts.reverse === 'mate' ? '第二种走法明显更好。' : '',
+    ...facts.lines.map((line) => `一种引擎变化：${line.text}`)
+  ].filter(Boolean).join('\n')
+  const previous = Array.isArray(payload.questions) ? payload.questions.slice(-4)
+    .map((item) => typeof item === 'string' ? item.slice(0, 400) : '').filter(Boolean).join('\n') : ''
+  const instruction = automatic
+    ? '程序已展示实际着法和变化。请直接用一到两句、100 字以内讲一个观察点，可参考变化。无需重复整条变化。'
+    : `之前的提问（只作语言背景）：${previous || '无'}\n当前问题：${question}\n用一小段回答。若缺少证据，说明还需要哪个具体回合或格子。`
   try {
-    // moves：整局着法（标准记法）。history 是旧网页传的最近 8 步，留着兼容
-    const { fen, legalMoves, moves, history, retryNote, model, difficulty } = req.body || {}
-    const line = Array.isArray(moves) ? moves : Array.isArray(history) ? history : []
-    const usedModel = ALLOWED_MODELS.includes(model) ? model : DEFAULT_MODEL
-    const deadline = Date.now() + REQUEST_BUDGET_MS
-    // 网页断开（用户在 AI 思考时悔棋）就停掉对模型的请求
-    const cancel = new AbortController()
-    res.on('close', () => {
-      if (!res.writableEnded) cancel.abort()
-    })
-    if (!Array.isArray(legalMoves) || legalMoves.length === 0) {
-      return res.status(400).json({ error: '当前没有可选着法，请把合法着法清单传过来' })
+    const model = ALLOWED_MODELS.includes(payload.model) ? payload.model : DEFAULT_MODEL
+    const { text } = await callLLM([
+      { role: 'system', content: COACH_RULES },
+      { role: 'user', content: `实战棋谱：\n${history || '开局'}\n\n${details}\n\n${instruction}` }
+    ], model, 0.35, automatic ? 'low' : effortFor(model, 'easy'),
+    Date.now() + (automatic ? 15_000 : 25_000), cancel.signal, { maxTokens: automatic ? 1800 : 4000 })
+    const answer = trimRepeatedText(text).trim()
+    const allowedSquares = new Set((automatic ? details : history + details).match(/\b[a-h][1-8]\b/g) || [])
+    const unknown = (answer.match(/\b[a-z][0-9]\b/gi) || []).some((square) => !allowedSquares.has(square))
+    if (!answer || unknown || answer.length > (automatic ? 150 : 1200)) {
+      return res.status(502).json({ error: '讲解没有通过内容校验' })
     }
-
-    const legalMap = new Map()
-    for (const move of legalMoves) {
-      if (move.uci) legalMap.set(String(move.uci).toLowerCase(), move)
-      if (move.san) legalMap.set(String(move.san).toLowerCase(), move)
-    }
-
-    let result = null
-    let attempts = 0
-    let lastError = retryNote || ''
-    let failure = null
-    // 两次都算上：第一次选了不合法的棋、重选一次，花的 token 是两次加起来
-    const usedTokens = { prompt: 0, completion: 0 }
-    let hasUsage = false
-
-    if (MODE === 'llm') {
-      // 同一个模型最多试两次：只有「选了不合法的棋 / 格式不对」才再给一次机会；
-      // 额度、太忙、超时这类直接如实报告，由网页决定换谁
-      while (attempts < 2) {
-        attempts += 1
-        const messages = buildMovePrompt({ fen, legalMoves, moves: line, lastError })
-        try {
-          const completion = await callLLM(messages, usedModel, 0.7, effortFor(usedModel, difficulty), deadline, cancel.signal)
-          if (completion.usage) {
-            hasUsage = true
-            usedTokens.prompt += completion.usage.prompt
-            usedTokens.completion += completion.usage.completion
-          }
-          let parsed
-          try {
-            parsed = extractJson(completion.text)
-          } catch {
-            lastError = '没有按规定格式回答'
-            continue
-          }
-          const candidate = String(parsed.move || parsed.uci || parsed.san || '').trim()
-          const chosen = legalMap.get(candidate.toLowerCase())
-          if (!chosen) {
-            lastError = `${candidate || '空着法'} 不在合法清单里`
-            continue
-          }
-          let actualMove = null
-          try {
-            const chess = new Chess(fen)
-            const uci = String(chosen.uci || '')
-            actualMove = chess.move({
-              from: uci.slice(0, 2),
-              to: uci.slice(2, 4),
-              promotion: uci.slice(4) || undefined
-            })
-          } catch {
-            actualMove = null
-          }
-          const rawNote = String(parsed.note || '').slice(0, 120) || '这步是我从当前可选着法里挑的。'
-          result = {
-            move: chosen.uci,
-            note: cleanNote(rawNote, actualMove),
-            source: 'llm',
-            attempts,
-            usage: hasUsage ? usedTokens : null
-          }
-          break
-        } catch (error) {
-          failure = error.failure || { model: usedModel, reason: 'error', text: `出错了：${String(error?.message || error).slice(0, 120)}` }
-          break
-        }
-      }
-      if (!result && !failure) {
-        failure = { model: usedModel, reason: 'illegal', text: `两次都没给出合法的棋（${lastError}）` }
-      }
-    }
-
-    if (cancel.signal.aborted) return
-    if (failure) {
-      return res.json({ move: null, source: 'failure', model: usedModel, failure })
-    }
-
-    if (!result) {
-      result = mockMove(legalMoves)
-      result.attempts = attempts
-    }
-
-    res.json({ ...result, model: usedModel })
+    if (!cancel.signal.aborted) res.json({ answer, source: 'llm', model })
   } catch (error) {
-    res.status(500).json({ error: error instanceof Error ? error.message : '走子服务出错' })
+    if (!cancel.signal.aborted) res.status(502).json({ error: error.failure?.text || '讲解暂时不可用' })
   }
 })
 
@@ -788,4 +638,4 @@ if (process.env.VERCEL !== '1' && fs.existsSync(distDir)) {
 export default app
 
 // 单独导出给核对用：拿真实棋局跑一遍，看算出来的局面事实对不对
-export { describeRecentFacts, describeHttpError, trimRepeatedText, buildMovePrompt, gameRecordText }
+export { describeRecentFacts, describeHttpError, trimRepeatedText }

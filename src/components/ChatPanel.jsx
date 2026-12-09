@@ -1,3 +1,5 @@
+import TeachingModelPicker from './TeachingModelPicker.jsx'
+import { MODEL_LABELS } from '../lib/useTeachingModels.js'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 
 // 和 styles.css 里切成手机排版的宽度一致
@@ -37,17 +39,10 @@ function MessageText({ text }) {
 
 export default function ChatPanel({
   messages,
+  lesson,
   onSend,
   sending,
-  mode,
-  model,
-  modelLabels,
-  availableModels,
-  onModelChange,
-  difficulty,
-  onDifficultyChange,
-  mediumOnly,
-  trialModel
+  models
 }) {
   const [text, setText] = useState('')
   const narrow = useNarrowScreen()
@@ -117,43 +112,14 @@ export default function ChatPanel({
         <div className="chat-title">
           <div>
             <h2>边下边聊</h2>
-            <p>你问，我才答。整盘棋的来龙去脉我都记着。</p>
+            <p>聊聊刚才的走法，或问下一步该看哪里。</p>
           </div>
           <div className="chat-tools">
-            <label className="model-switch" title="走棋和对话都使用这个模型。正在想棋或回答时换了，这次照旧用原来的，下一次才用新的">
-              <span>模型</span>
-              <select
-                value={model}
-                onChange={(event) => onModelChange(event.target.value)}
-              >
-                {availableModels.map((id) => (
-                  <option key={id} value={id} title={id}>
-                    {modelLabels[id] || id}
-                  </option>
-                ))}
-              </select>
-            </label>
-            <label
-              className="model-switch"
-              title={trialModel
-                ? '这个模型是试用的，只有「中」：想得久，每步常要等一两分钟，最多等 4 分钟，再不出来就换别的模型接手'
-                : mediumOnly
-                  ? '这个模型只有「中」：先想清楚再走，每步一般几秒到半分钟，偶尔一两分钟'
-                  : '「中」我想得更久，下得更好，每步也等得久一些；走棋和回答都按这个档位'}
-            >
-              <span>难度</span>
-              <select
-                value={difficulty}
-                onChange={(event) => onDifficultyChange(event.target.value)}
-              >
-                <option value="easy" disabled={mediumOnly}>初</option>
-                <option value="medium">中</option>
-              </select>
-            </label>
-            {mode === 'mock' && <span className="demo-badge">演示模式</span>}
+            <TeachingModelPicker {...models} />
           </div>
         </div>
 
+        {lesson}
         <div className="messages" ref={messagesRef}>
           {messages.length === 0 && (
             <div className="empty-message">
@@ -169,14 +135,15 @@ export default function ChatPanel({
               }}
               className={`message ${message.role}`}
             >
-              <div className="message-role">{message.role === 'user' ? '你（白方）' : '黑方'}</div>
+              <div className="message-role">{message.role === 'user' ? '你（白方）' : message.source === 'program' ? '程序分析' : message.context ? 'AI 讲解' : '黑方'}</div>
+              {message.context && <div className="message-source">{message.context}{message.model ? ` · ${MODEL_LABELS[message.model] || message.model}` : ''}</div>}
               <div className="message-bubble"><MessageText text={message.text} /></div>
               {message.source === 'mock' && message.role === 'ai' && (
                 <div className="message-source">演示回答</div>
               )}
             </div>
           ))}
-          {sending && <div className="message ai"><div className="message-bubble thinking">黑方在想…</div></div>}
+          {sending && <div className="message ai"><div className="message-bubble thinking">正在分析…</div></div>}
         </div>
 
         <form className="chat-input" onSubmit={submit}>

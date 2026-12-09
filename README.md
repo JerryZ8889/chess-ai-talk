@@ -1,6 +1,6 @@
 # 国际象棋 · 边下边聊
 
-你执白、AI 执黑，一边下一边聊。为什么这样设计、否掉过什么，见 [DESIGN.md](DESIGN.md)；每次改了什么、怎么验的，见 [LOG.md](LOG.md)。这份只讲怎么跑起来。
+你执白，浏览器中的 Stockfish 执黑。可以看短讲解、按需拿提示，或在「经典棋谱」里练关键局面。详细设计和验证记录见 [DESIGN.md](DESIGN.md) 与 [LOG.md](LOG.md)。
 
 ## 本机运行
 
@@ -14,7 +14,7 @@ npm install
 cp .env.example .env
 ```
 
-打开 `.env` 填密钥，每一项是干什么的，文件里都写了。一个模型的密钥都不填，AI 走棋和回答就用本地规则凑出来（演示模式），页面上会标出「演示模式」。
+需要 AI 讲解或云端存档时，在本机 `.env` 中填对应配置。未配置讲解模型时，仍可用电脑对弈、本机存档、程序分析和经典棋谱练习。
 
 ```bash
 npm run dev
@@ -32,7 +32,9 @@ npm run build
 npm start
 ```
 
-然后打开 http://localhost:8787，后台会把构建好的网页一起送出来。
+然后打开 http://localhost:8787。要用隔离配置预览，请运行 `DOTENV_CONFIG_PATH=/dev/null npm start`，并确认当前命令环境未注入外部密钥。
+
+运行 `npm test` 检查棋规、旧档恢复、引擎证据、提示和经典棋谱。浏览器引擎随构建产物提供。源码、构建出处和授权信息见 [Stockfish 源码说明](public/stockfish/SOURCE.txt) 与 [GPL 文本](public/stockfish/COPYING)。
 
 ## 配置项
 
@@ -45,7 +47,7 @@ npm start
 | `LLM_MODEL` | 下拉框默认选哪个模型 | 用列表第一个 |
 | `GEMINI_API_KEY` | Google AI Studio 项目 chess-ai-talk 的密钥 | 列表里没有 Gemini |
 | `NVIDIA_API_KEY` | build.nvidia.com 的密钥（6 个月有效） | 列表里没有三个试用模型 |
-| `SUPABASE_URL`、`SUPABASE_SERVICE_ROLE_KEY` | Supabase 项目地址和 service_role 密钥 | 对局只存在浏览器本机，「我的对局」列表打不开 |
+| `SUPABASE_URL`、`SUPABASE_SERVICE_ROLE_KEY` | Supabase 项目地址和 service_role 密钥 | 「我的对局」显示当前浏览器的本机存档 |
 | `PORT` | 后台端口 | 8787 |
 
 能登录的人写在 `server/users.js`。

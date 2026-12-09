@@ -1,11 +1,12 @@
 import { useEffect, useState } from 'react'
 import MiniBoard from '../components/MiniBoard.jsx'
 import UserBar from '../components/UserBar.jsx'
+import { localGameSummaries } from '../lib/gameStorage.js'
 import { userHeaders } from '../lib/session.js'
 
 const STATUS = {
   turn: { label: '进行中 · 轮到你走', tone: 'turn', action: '继续下' },
-  paused: { label: '黑方暂停 · 等重试', tone: 'paused', action: '继续下' },
+  paused: { label: '进行中 · 轮到电脑', tone: 'paused', action: '继续下' },
   won: { label: '你赢了 · 将死', tone: 'won', action: '回看' },
   lost: { label: '你输了 · 被将死', tone: 'lost', action: '回看' },
   draw: { label: '和棋', tone: 'draw', action: '回看' }
@@ -40,20 +41,22 @@ function describe(game) {
 }
 
 // 我的对局：登录后先到这里。只列走过至少一步的对局，最近下的在前面。
-export default function GamesPage({ user, notice, onOpen, onNewGame, onLogout }) {
+export default function GamesPage({ user, notice, onOpen, onNewGame, onClassics, onLogout }) {
   const [games, setGames] = useState(null)
   const [error, setError] = useState('')
 
   useEffect(() => {
     let cancelled = false
-    fetch('/api/games', { headers: userHeaders(user) })
+    fetch('/api/games', { headers: userHeaders(user), signal: AbortSignal.timeout(5_000) })
       .then(async (response) => {
         const data = await response.json().catch(() => ({}))
         if (!response.ok) throw new Error(data.error || '读取对局列表失败')
         if (!cancelled) setGames(data.games || [])
       })
-      .catch((err) => {
-        if (!cancelled) setError(`${err.message}，稍后刷新再试。`)
+      .catch(() => {
+        if (cancelled) return
+        setGames(localGameSummaries(user.id))
+        setError('暂时连不上云端，当前显示这台设备上的对局。')
       })
     return () => {
       cancelled = true
@@ -65,7 +68,7 @@ export default function GamesPage({ user, notice, onOpen, onNewGame, onLogout })
       <header className="topbar">
         <div>
           <h1>国际象棋 · 边下边聊</h1>
-          <p>你执白先走，AI 执黑。一边下棋，一边讨论。</p>
+          <p>你执白，电脑执黑。边下棋，边看讲解。</p>
         </div>
         <div className="top-actions">
           <UserBar user={user} onLogout={onLogout} />
@@ -82,10 +85,13 @@ export default function GamesPage({ user, notice, onOpen, onNewGame, onLogout })
             <p>共 {games.length} 局，最近下的在前面。点一局接着下，或回看。</p>
           )}
         </div>
-        <button type="button" className="primary" onClick={onNewGame}>
+        <div className="classic-actions">
+          <button type="button" onClick={onClassics}>经典棋谱</button>
+          <button type="button" className="primary" onClick={onNewGame}>
           <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round" aria-hidden="true"><path d="M12 5v14" /><path d="M5 12h14" /></svg>
-          新局
-        </button>
+            新局
+          </button>
+        </div>
       </div>
 
       {games === null && !error && <p className="page-note">正在读取…</p>}

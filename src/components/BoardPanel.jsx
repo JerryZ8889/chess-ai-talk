@@ -33,6 +33,7 @@ const pieces = Object.fromEntries(
 
 export default function BoardPanel({
   fen,
+  orientation = 'white',
   lastMove,
   selectedSquare,
   legalTargets,
@@ -69,7 +70,7 @@ export default function BoardPanel({
 
   const options = {
     position: fen,
-    boardOrientation: 'white',
+    boardOrientation: orientation,
     squareStyles,
     lightSquareStyle: { backgroundColor: LIGHT_SQUARE },
     darkSquareStyle: { backgroundColor: DARK_SQUARE },
@@ -92,4 +93,23 @@ export default function BoardPanel({
   }
 
   return <Chessboard options={options} />
+}
+
+export function BoardFrame({ orientation = 'white', ...props }) {
+  const ranks = orientation === 'black' ? '12345678' : '87654321'
+  const files = orientation === 'black' ? 'hgfedcba' : 'abcdefgh'
+  return (
+    <div className="board-coords">
+      <div className="rank-labels" aria-hidden="true">
+        {[...ranks].map((rank) => <span key={rank}>{rank}</span>)}
+      </div>
+      <div className="board-frame">
+        <BoardPanel orientation={orientation} {...props} />
+      </div>
+      <div />
+      <div className="file-labels" aria-hidden="true">
+        {[...files].map((file) => <span key={file}>{file}</span>)}
+      </div>
+    </div>
+  )
 }
