@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Chess } from 'chess.js'
 import { analyzeChoices, calculateMove } from './stockfish.js'
-import { compareLines, describeMove, formatLine, hintFor, moveEffects, verifyLine } from './chessAnalysis.js'
+import { compareLines, describeMove, formatLine, hintFor, teachingPoints, verifyLine } from './chessAnalysis.js'
 import { lineToNode, localCoachAnswer, questionTarget, readCoachFacts, requestCoach, resolveCandidate } from './coach.js'
 import { buildGameAt, makeNodeId, ROOT_ID, stepLabel } from './gameTree.js'
 
@@ -17,11 +17,13 @@ export function useGameTeaching({ user, state, setState, activeNodes, withdrawnN
   const isBlackMove = node.color === 'b'
   const blackLine = node.engineLines?.find((item) => item.pv[0] === node.uci)
   const blackVariations = blackLine?.pv.length > 1 ? formatLine(node.fenBefore, blackLine.pv) : ''
-  const blackMove = isBlackMove ? verifyLine(new Chess(node.fenBefore), [node.uci])[0] : null
+  const blackGame = isBlackMove ? new Chess(node.fenBefore) : null
+  const blackSequence = blackGame ? verifyLine(blackGame, blackLine?.pv || [node.uci]) : []
+  const [blackMove, ...continuation] = blackSequence
   const displayLesson = blackMove ? {
     title: `第 ${node.moveNumber} 回合 · 电脑应手`,
     actual: describeMove(blackMove),
-    effect: moveEffects(blackMove).at(0),
+    effect: teachingPoints(blackMove, continuation)[0],
     variation: blackVariations,
     feedback: feedback?.position === node.id ? feedback : null,
     auto: lesson?.position === node.id ? lesson : null
@@ -170,7 +172,8 @@ export function useGameTeaching({ user, state, setState, activeNodes, withdrawnN
         const facts = readCoachFacts(payload)
         const evidence = localCoachAnswer(facts)
         answer = evidence
-        if (mode === 'llm') {
+        // 具体候选的合法性和对比由同一走棋前局面直接生成。
+        if (mode === 'llm' && !payload.hypothesis && !asked.advice) {
           for (const chosen of [model, ...fallbackModels]) {
             if (run.signal.aborted) break
             try {
@@ -178,7 +181,6 @@ export function useGameTeaching({ user, state, setState, activeNodes, withdrawnN
               answer = response.answer
               source = response.source
               answeredModel = response.model
-              if (facts?.bestLine && (asked.advice || (payload.hypothesis && facts.playedLine))) answer += `\n\n${evidence}`
               break
             } catch {
               // 所有模型失败时，保留程序已核对的结论。

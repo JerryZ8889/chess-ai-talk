@@ -144,7 +144,15 @@ export function localCoachAnswer(facts) {
     const change = verdict === 'close' ? '引擎对两步的评价接近。'
       : verdict === 'miss' || verdict === 'mate' ? '这次分析显示，实战走法更有利。'
       : reverse === 'miss' || reverse === 'mate' ? '这次分析显示，假设走法更有利。' : ''
-    return `${context}${describeMove(alternative)}是合法的。${change}\n实战的可能后续：${bestLine.text}\n假设走法的可能后续：${playedLine.text}`
+    const actualEffect = moveEffects(actual).at(0)
+    const otherEffect = moveEffects(alternative).at(0)
+    const effects = [actualEffect ? `实战：${actualEffect}` : '', otherEffect ? `如果改走这一步：${otherEffect}` : ''].filter(Boolean)
+    return [
+      `${context}${describeMove(alternative)}是合法的。${change}`,
+      ...effects,
+      `实战走法的一种后续：${bestLine.text}`,
+      `假设走法的可能后续：${playedLine.text}`
+    ].join('\n')
   }
   if (alternative) {
     return `${context}${describeMove(alternative)}是合法的。${actual ? `实战走的是${describeMove(actual)}。` : ''}`

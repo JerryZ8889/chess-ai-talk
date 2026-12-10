@@ -6,8 +6,8 @@ import path from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { createClient } from '@supabase/supabase-js'
 import { findUserById, findUserByName, publicUser } from './users.js'
-import { moveEffects } from '../src/lib/chessAnalysis.js'
-import { readCoachFacts } from '../src/lib/coach.js'
+import { moveEffects, teachingPoints, uciOf, verifyLine } from '../src/lib/chessAnalysis.js'
+import { localCoachAnswer, readCoachFacts } from '../src/lib/coach.js'
 import { summarizeGame } from '../src/lib/gameStorage.js'
 
 const app = express()
@@ -496,7 +496,8 @@ const COACH_RULES = `你是中文国际象棋教练。对局中可以用黑方�
 根据程序核对过的局面和短变化回答。区分已发生的着法与可能的变化，区分合法、受保护和会被吃回。
 可以解释走法的效果、威胁、防守、出子、子力配合、开放线路和可复用的检查方法。不要假装知道引擎或棋手当时的真实动机。
 走法、棋子、吃子、升变、将军和将死都以给出的事实或变化为准。不添加未经核对的新变着。两步接近时可以说明都可行。
-用中文棋子名称和格子，避免棋谱缩写、Markdown 标记和泛泛的称赞。同一事实只说一次。`
+用中文棋子名称和格子。同一事实只说一次。答两到三句，约 140 字以内，不使用 Markdown 或棋谱缩写。
+仔细看讲解锚点。引用早先的某步时，先按落子前的局面说明，不得把实战走完才出现的棋子位置当作落子前。`
 
 app.post('/api/coach', requireUser, async (req, res) => {
   const payload = req.body || {}
@@ -506,14 +507,43 @@ app.post('/api/coach', requireUser, async (req, res) => {
     return res.status(400).json({ error: '讲解请求不完整' })
   }
   const facts = readCoachFacts(payload)
-  if (!facts || (automatic && facts.actual?.color !== 'b')) {
+  const exercise = payload.intent === 'exercise'
+  if (!facts || (automatic && facts.actual?.color !== 'b') || (exercise && !facts.actual)) {
     return res.status(400).json({ error: '棋谱或讲解局面无效' })
+  }
+  if (!automatic && !exercise && facts.alternative) {
+    return res.json({ answer: localCoachAnswer(facts), source: 'program' })
   }
   if (MODE !== 'llm') return res.status(503).json({ error: '当前使用程序分析' })
   const cancel = new AbortController()
   res.on('close', () => {
     if (!res.writableEnded) cancel.abort()
   })
+
+  const model = ALLOWED_MODELS.includes(payload.model) ? payload.model : DEFAULT_MODEL
+  const focused = facts.actual && /(?:为什么|为何)(?:要)?(?:这样走|这么走|走这一步|走这步)/.test(question)
+  if (automatic || exercise || focused) {
+    const actual = facts.actual
+    const selected = facts.lines.find((line) => line.pv[0] === uciOf(actual))
+    const continuation = selected ? verifyLine(facts.game, selected.pv).slice(1) : []
+    const points = teachingPoints(actual, continuation)
+    const options = points.map((point, index) => `${index + 1}. ${point}`).join('\n')
+    try {
+      const { text } = await callLLM([
+        { role: 'system', content: '你是国际象棋教练。从程序已核实的观察点里选出最值得初学者关注的一条。只输出该观察点的数字编号。' },
+        { role: 'user', content: `实战着法：${moveCn(actual)}。\n${options}${focused ? `\n用户问：${question}` : ''}` }
+      ], model, 0.2, 'low', Date.now() + 15_000, cancel.signal, { maxTokens: 1400 })
+      const choice = /^\s*(\d+)[.。]?\s*$/.exec(text)?.[1]
+      const answer = points[Number(choice) - 1]
+      if (!answer) return res.status(502).json({ error: '讲解没有选中已核对的观察点' })
+      if (!cancel.signal.aborted) return res.json({
+        answer: facts.withdrawn ? `这一步已经撤回。${answer}` : answer, source: 'llm', model
+      })
+    } catch (error) {
+      if (!cancel.signal.aborted) res.status(502).json({ error: error.failure?.text || '讲解暂时不可用' })
+    }
+    return
+  }
 
   const history = facts.history.map((move, index) => `第 ${Math.floor(index / 2) + 1} 回合${move.color === 'w' ? '白' : '黑'}方 ${moveCn(move)}`).join('\n')
   const details = [
@@ -532,20 +562,18 @@ app.post('/api/coach', requireUser, async (req, res) => {
   ].filter(Boolean).join('\n')
   const previous = Array.isArray(payload.questions) ? payload.questions.slice(-4)
     .map((item) => typeof item === 'string' ? item.slice(0, 400) : '').filter(Boolean).join('\n') : ''
-  const instruction = automatic
-    ? '程序已展示实际着法和变化。请直接用一到两句、100 字以内讲一个观察点，可参考变化。无需重复整条变化。'
-    : `之前的提问（只作语言背景）：${previous || '无'}\n当前问题：${question}\n用一小段回答。若缺少证据，说明还需要哪个具体回合或格子。`
+  const instruction = `之前的提问（只作语言背景）：${previous || '无'}\n当前问题：${question}\n围绕该局面简短作答。若缺少证据，说明还需要哪个具体回合或格子。`
   try {
-    const model = ALLOWED_MODELS.includes(payload.model) ? payload.model : DEFAULT_MODEL
     const { text } = await callLLM([
       { role: 'system', content: COACH_RULES },
       { role: 'user', content: `实战棋谱：\n${history || '开局'}\n\n${details}\n\n${instruction}` }
-    ], model, 0.35, automatic ? 'low' : effortFor(model, 'easy'),
-    Date.now() + (automatic ? 15_000 : 25_000), cancel.signal, { maxTokens: automatic ? 1800 : 4000 })
+    ], model, 0.3, effortFor(model, 'easy'),
+    Date.now() + 25_000, cancel.signal, { maxTokens: 2600 })
     const answer = trimRepeatedText(text).trim()
-    const allowedSquares = new Set((automatic ? details : history + details).match(/\b[a-h][1-8]\b/g) || [])
+    const allowedSquares = new Set((history + details).match(/\b[a-h][1-8]\b/g) || [])
     const unknown = (answer.match(/\b[a-z][0-9]\b/gi) || []).some((square) => !allowedSquares.has(square))
-    if (!answer || unknown || answer.length > (automatic ? 150 : 1200)) {
+    const notation = /\b(?:[KQRBN][a-h1-8]{0,2}x?[a-h][1-8]|[a-h]x[a-h][1-8])\b/.test(answer)
+    if (!answer || unknown || notation || answer.length > 260) {
       return res.status(502).json({ error: '讲解没有通过内容校验' })
     }
     if (!cancel.signal.aborted) res.json({ answer, source: 'llm', model })

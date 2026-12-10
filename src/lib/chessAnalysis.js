@@ -39,10 +39,49 @@ export function moveEffects(move) {
     && after.attackers(piece.square, enemy).length)
   const targets = changed.filter((piece) => piece.color !== move.color && piece.type !== 'k')
   const name = (piece) => `${piece.square} 的${PIECE_CN[piece.type]}`
+  const center = ['d4', 'e4', 'd5', 'e5']
+  const control = center.filter((square) => after.attackers(square, move.color).includes(move.to)
+    && !before.attackers(square, move.color).includes(move.from))
+  const centerEffect = center.includes(move.to)
+    ? `这步占住了中心的 ${move.to}${control.length ? `，新控制了 ${control.join('、')}` : ''}。`
+    : control.length ? `移动后的棋子新控制了中心的 ${control.join('、')}。` : ''
   return [
-    defended.length ? `落子后，${move.to} 的${PIECE_CN[move.promotion || move.piece]}新保护了${defended.map(name).join('、')}。` : '',
-    targets.length ? `这枚棋子新攻击了${targets.map(name).join('、')}。能否安全吃子仍要看实际应手。` : ''
+    defended.length ? `落子后，${move.to} 的${PIECE_CN[move.promotion || move.piece]}新保护了 ${defended.map(name).join('、')}。` : '',
+    targets.length ? `这枚棋子新攻击了 ${targets.map(name).join('、')}。能否安全吃子仍要看实际应手。` : '',
+    centerEffect
   ].filter(Boolean)
+}
+
+export function teachingPoints(move, continuation = []) {
+  const [reply, finish] = continuation
+  const after = new Chess(move.after)
+  const points = []
+  if (after.isCheckmate()) {
+    points.push('这一步已经将死。看将杀时，可以逐项检查王能否逃走、能否吃掉将军的子、能否挡住攻击。')
+  } else if (after.inCheck()) {
+    const forced = reply && after.moves().length === 1
+    const end = finish?.san.endsWith('#') ? `随后${describeMove(finish)}。` : ''
+    points.push(forced
+      ? `这一步将军，对方唯一合法应手是${describeMove(reply)}。${end || '算将军时，先把对方能走的应手数清楚。'}`
+      : '这一步将军。计算后续时，先把对方能走的解将方式列出来，再找下一步。')
+  }
+  if (move.captured && reply?.captured && reply.to === move.to) {
+    points.push(`在一种可能的应手里，对方可以${describeMove(reply)}。算这次交换时，要把对方吃回后双方少了什么子一起算进去。`)
+  }
+  if (move.flags.includes('k') || move.flags.includes('q')) {
+    points.push('易位把王从中心移向边侧，也把车带到更靠近中心的位置。开局可以先把出子和王的安全一起安排。')
+  }
+  for (const effect of moveEffects(move)) {
+    const principle = effect.includes('保护') ? '判断一个子能不能吃，先找保护它的棋子，再核对对方能否吃回。'
+      : effect.includes('攻击') ? '下棋时先找新的攻击目标，再算对手最直接的回应。'
+        : '开局可以看看这一步占了哪个中心格，也看看它从当前位置控制了哪些格。'
+    points.push(`${effect}${principle}`)
+  }
+  if (move.captured) points.push(`这一步吃掉了对方的${PIECE_CN[move.captured]}。想吃子时，接着检查对方的将军和吃回。`)
+  if (!points.length) {
+    points.push(`${describeMove(move)}。复盘这种走法时，先检查对手下一手能将军、能吃子，还是有别的直接威胁。`)
+  }
+  return points
 }
 
 export function verifyLine(game, pv, limit = 6) {

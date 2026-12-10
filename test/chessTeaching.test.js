@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Chess } from 'chess.js'
 import { addNode, buildActiveGame, createInitialState, getUndoTargetId, normalizeState } from '../src/lib/gameTree.js'
-import { compareLines, hintFor, moveEffects, playUci, uciOf, verifyLine } from '../src/lib/chessAnalysis.js'
+import { compareLines, hintFor, moveEffects, teachingPoints, playUci, uciOf, verifyLine } from '../src/lib/chessAnalysis.js'
 import { CLASSICS, classicGameAt, matchingClassic } from '../src/lib/classics.js'
 import { localCoachAnswer, questionTarget, readCoachFacts, resolveCandidate } from '../src/lib/coach.js'
 import { parseInfo } from '../src/lib/stockfish.js'
@@ -90,7 +90,13 @@ test('引擎评分、将死与候选变化校验', () => {
 test('走法效果从落子前后推导，标明有威胁的棋子受到新保护', () => {
   const game = gameWith('e4', 'e5', 'Nf3')
   const move = playUci(game, 'b8c6')
-  assert.deepEqual(moveEffects(move), ['落子后，c6 的马新保护了e5 的兵。'])
+  assert.equal(moveEffects(move).at(0), '落子后，c6 的马新保护了 e5 的兵。')
+  assert.match(moveEffects(move).at(-1), /控制.*d4/)
+  const open = playUci(gameWith('e4'), 'e7e5')
+  assert.match(teachingPoints(open).at(0), /占住了中心的 e5.*d4/)
+  const opera = CLASSICS[0]
+  const replies = opera.moves.slice(opera.startPly + 1)
+  assert.match(teachingPoints(opera.answer, replies)[0], /唯一合法应手.*将死/)
 })
 
 test('白方提示先给观察对象，具体走法单列', () => {
