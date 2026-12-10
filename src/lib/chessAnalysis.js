@@ -29,6 +29,11 @@ export function describeMove(move) {
   return `${PIECE_CN[move.piece]}从 ${move.from} 到 ${move.to}${capture}${promote}${check}`
 }
 
+export function describeBlackCapture(move) {
+  if (move?.color !== 'b' || !move.captured) return ''
+  return `黑${PIECE_CN[move.piece]}吃掉白${PIECE_CN[move.captured]}`
+}
+
 export function moveEffects(move) {
   const before = new Chess(move.before)
   const after = new Chess(move.after)

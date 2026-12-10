@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { Chess } from 'chess.js'
 import { addNode, buildActiveGame, createInitialState, getUndoTargetId, normalizeState } from '../src/lib/gameTree.js'
-import { compareLines, hintFor, moveEffects, teachingPoints, playUci, uciOf, verifyLine } from '../src/lib/chessAnalysis.js'
+import { compareLines, describeBlackCapture, hintFor, moveEffects, teachingPoints, playUci, uciOf, verifyLine } from '../src/lib/chessAnalysis.js'
 import { CLASSICS, classicGameAt, matchingClassic } from '../src/lib/classics.js'
 import { answerCenterQuestion, localCoachAnswer, questionTarget, readCoachFacts, resolveCandidate } from '../src/lib/coach.js'
 import { parseInfo } from '../src/lib/stockfish.js'
@@ -13,6 +13,20 @@ function gameWith(...san) {
   for (const move of san) chess.move(move, { strict: true })
   return chess
 }
+
+test('黑方吃子说明使用走子和被吃棋子的实际类型', () => {
+  const rook = new Chess('r3k3/8/P7/8/8/8/8/7K b - - 0 1')
+  assert.equal(describeBlackCapture(playUci(rook, 'a8a6')), '黑车吃掉白兵')
+  const check = gameWith('e4', 'e5', 'Bc4', 'Bc5', 'a3', 'Bxf2+')
+  assert(check.inCheck())
+  assert.equal(describeBlackCapture(check.history({ verbose: true }).at(-1)), '黑象吃掉白兵')
+  const enPassant = gameWith('a3', 'e5', 'a4', 'e4', 'd4', 'exd3')
+  assert.equal(describeBlackCapture(enPassant.history({ verbose: true }).at(-1)), '黑兵吃掉白兵')
+  const quiet = gameWith('e4', 'd5', 'exd5', 'Qxd5', 'Nf3', 'Qe4+')
+  assert(quiet.inCheck())
+  assert.equal(describeBlackCapture(quiet.history({ verbose: true }).at(-1)), '')
+  assert.equal(describeBlackCapture(gameWith('e4', 'd5', 'exd5').history({ verbose: true }).at(-1)), '')
+})
 
 test('程序校验大小易位及经过格子被攻击时的限制', () => {
   const fen = 'r3k2r/8/8/8/8/8/8/R3K2R w KQkq - 0 1'

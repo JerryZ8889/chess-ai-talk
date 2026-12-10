@@ -8,7 +8,7 @@ import { MoveHint, PromotionChoice } from '../components/TeachingPanels.jsx'
 import { useTeachingModels } from '../lib/useTeachingModels.js'
 import { useGameTeaching } from '../lib/useGameTeaching.js'
 import { matchingClassic } from '../lib/classics.js'
-import { playUci } from '../lib/chessAnalysis.js'
+import { describeBlackCapture, playUci } from '../lib/chessAnalysis.js'
 import { calculateMove } from '../lib/stockfish.js'
 import { userHeaders } from '../lib/session.js'
 import { chatTimeline, createRoundLesson } from '../lib/roundLessons.js'
@@ -115,6 +115,10 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
     () => buildGameAt(Chess, state.nodes, state.currentId),
     [state.nodes, state.currentId]
   )
+  const blackCapture = useMemo(() => {
+    if (currentNode.color !== 'b' || !currentNode.san?.includes('x')) return ''
+    return describeBlackCapture(game.history({ verbose: true }).at(-1))
+  }, [game, currentNode.color, currentNode.san])
   const gameOver = game.isGameOver()
   const needsEngine = !gameOver && game.turn() === 'b'
   const engineFailure = engineStatus?.position === currentNode.id && engineStatus.failed
@@ -381,7 +385,9 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
   else if (game.isInsufficientMaterial()) statusText = '双方剩下的子都将不死对方，和棋'
   else if (game.isDrawByFiftyMoves()) statusText = '连着 50 个回合没吃子、没动兵，和棋'
   else if (game.isDraw()) statusText = '和棋'
-  else if (game.inCheck()) statusText = game.turn() === 'w' ? '你被将军' : '电脑被将军'
+  else if (blackCapture && game.inCheck()) statusText = '你被将军'
+
+  if (cloudChecked && blackCapture) statusText = `${blackCapture}，${statusText}`
 
   return (
     <main className="app-shell">
