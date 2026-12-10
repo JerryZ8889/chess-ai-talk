@@ -1,57 +1,65 @@
 import { useEffect, useRef, useState } from 'react'
 import { Chess } from 'chess.js'
 import { analyzeChoices, calculateMove } from './stockfish.js'
-import { compareLines, describeMove, formatLine, hintFor, teachingPoints, verifyLine } from './chessAnalysis.js'
+import { compareLines, formatLine, hintFor } from './chessAnalysis.js'
 import { answerCenterQuestion, lineToNode, localCoachAnswer, questionTarget, readCoachFacts, requestCoach, resolveCandidate } from './coach.js'
+import { createRoundLesson, roundLessonId, updateRoundLesson } from './roundLessons.js'
 import { buildGameAt, makeNodeId, ROOT_ID, stepLabel } from './gameTree.js'
 
-export function useGameTeaching({ user, state, setState, activeNodes, withdrawnNodes, model, fallbackModels, mode, freshId }) {
+const MAX_LESSON_REQUESTS = 2
+
+export function useGameTeaching({ user, state, setState, activeNodes, withdrawnNodes, model, fallbackModels, mode, freshId, cloudChecked }) {
   const node = state.nodes[state.currentId]
-  const [lesson, setLesson] = useState(null)
-  const [lessonRetry, setLessonRetry] = useState({ position: null })
-  const [feedback, setFeedback] = useState(null)
   const [hint, setHint] = useState(null)
   const hintRun = useRef(null)
   const [sending, setSending] = useState(false)
   const chatRun = useRef(null)
-  const isBlackMove = node.color === 'b'
-  const blackLine = node.engineLines?.find((item) => item.pv[0] === node.uci)
-  const blackVariations = blackLine?.pv.length > 1 ? formatLine(node.fenBefore, blackLine.pv) : ''
-  const blackGame = isBlackMove ? new Chess(node.fenBefore) : null
-  const blackSequence = blackGame ? verifyLine(blackGame, blackLine?.pv || [node.uci]) : []
-  const [blackMove, ...continuation] = blackSequence
-  const displayLesson = blackMove ? {
-    title: `第 ${node.moveNumber} 回合 · 电脑应手`,
-    actual: describeMove(blackMove),
-    effect: teachingPoints(blackMove, continuation)[0],
-    variation: blackVariations,
-    feedback: feedback?.position === node.id ? feedback : null,
-    auto: lesson?.position === node.id ? lesson : null
-  } : null
+  const lessonRuns = useRef(new Map())
+  const canTeach = cloudChecked && mode === 'llm'
 
   useEffect(() => {
-    if (!isBlackMove || mode !== 'llm' || (node.id !== freshId && lessonRetry.position !== node.id)) return
-    const run = new AbortController()
-    setLesson({ position: node.id, status: 'pending', model })
-    requestCoach(user, {
-      intent: 'turn',
-      moves: lineToNode(state),
-      focus: node.ply,
-      lines: node.engineLines
-    }, model, run.signal)
-      .then((data) => {
-        if (!run.signal.aborted) setLesson({ position: node.id, status: 'done', model: data.model || model, text: data.answer })
-      })
-      .catch((error) => {
-        if (!run.signal.aborted) setLesson({ position: node.id, status: 'failed', model, error: error.message })
-      })
-    return () => run.abort()
-    // 当前讲解用启动时的模型。换模型或保存聊天都不重发。
-  }, [node.id, node.fenAfter, mode, freshId, lessonRetry])
+    const runs = lessonRuns.current
+    return () => {
+      for (const run of runs.values()) run.abort()
+      runs.clear()
+    }
+  }, [])
 
   useEffect(() => {
-    if (!isBlackMove || node.id !== freshId) return
-    const white = state.nodes[node.parentId]
+    if (!canTeach) return
+    const runs = lessonRuns.current
+    for (const message of state.messages) {
+      if (runs.size >= MAX_LESSON_REQUESTS) break
+      if (message.role !== 'lesson' || message.status !== 'queued' || runs.has(message.id)) continue
+      const target = state.nodes[message.nodeId]
+      if (!target) continue
+      const run = new AbortController()
+      const chosen = message.model || model
+      runs.set(message.id, run)
+
+      function settle(result) {
+        if (run.signal.aborted || runs.get(message.id) !== run) return
+        runs.delete(message.id)
+        setState((current) => updateRoundLesson(current, message.id, (lesson) =>
+          lesson.status === 'queued' ? { ...lesson, ...result } : lesson
+        ))
+      }
+
+      requestCoach(user, {
+        intent: 'turn',
+        moves: lineToNode(state, target.id),
+        focus: target.ply,
+        lines: target.engineLines
+      }, chosen, run.signal).then(
+        (data) => settle({ status: 'done', model: data.model || chosen, text: data.answer, error: null }),
+        (error) => settle({ status: 'failed', model: chosen, error: error.message })
+      )
+    }
+  }, [canTeach, model, setState, state, user])
+
+  useEffect(() => {
+    const black = state.nodes[freshId]
+    const white = black && state.nodes[black.parentId]
     if (!white?.parentId) return
     const run = new AbortController()
     const before = buildGameAt(Chess, state.nodes, white.parentId)
@@ -61,16 +69,32 @@ export function useGameTeaching({ user, state, setState, activeNodes, withdrawnN
       const played = lines.find((line) => line.pv[0] === white.uci)
       const verdict = compareLines(bestLine, played)
       if (verdict !== 'miss' && verdict !== 'mate') return
-      setFeedback({
-        position: node.id,
+      const feedback = {
         text: verdict === 'mate' ? '你上一手给了对方强制将死的机会。先检查对方下一手的将军。'
           : '你上一手之后，白方局面明显变差。可以先看对方最直接的反击。',
         counter: formatLine(white.fenBefore, played.pv.slice(0, 3)),
         better: formatLine(white.fenBefore, bestLine.pv.slice(0, 3))
-      })
+      }
+      setState((current) => updateRoundLesson(current, roundLessonId(black.id), (lesson) => ({ ...lesson, feedback })))
     }).catch(() => {})
     return () => run.abort()
-  }, [node.id, node.fenAfter, freshId])
+    // 随新生成的回合计算，追问、悔棋及聊天保存不重新计算。
+  }, [freshId])
+
+  function retryLesson(message) {
+    const target = state.nodes[message.nodeId]
+    if (!canTeach || !target) return
+    const repeated = createRoundLesson(target, model, true)
+    setState((current) => {
+      if (!current.nodes[target.id] || current.messages.some((item) =>
+        item.role === 'lesson' && item.nodeId === target.id && item.model === model && item.status === 'queued'
+      )) return current
+      if (message.status === 'failed' && message.model === model) {
+        return updateRoundLesson(current, message.id, (lesson) => ({ ...lesson, status: 'queued', error: null }))
+      }
+      return { ...current, messages: [...current.messages, repeated] }
+    })
+  }
 
   useEffect(() => () => {
     hintRun.current?.abort()
@@ -202,8 +226,7 @@ export function useGameTeaching({ user, state, setState, activeNodes, withdrawnN
   }
 
   return {
-    lesson: displayLesson,
-    retryLesson: () => setLessonRetry({ position: node.id }),
+    canTeach, retryLesson,
     hint: hint?.position === node.id ? hint : null,
     toggleHint, clearHint, sending, send
   }

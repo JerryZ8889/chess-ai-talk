@@ -11,35 +11,40 @@ export function AnalysisLine({ text, label = '看一种可能的变化' }) {
   )
 }
 
-export function RoundLesson({ lesson, onRetry, currentModel }) {
-  if (!lesson) return null
-  const { title, actual, effect, variation, feedback, auto } = lesson
-  const changedModel = auto?.model && auto.model !== currentModel
-  const modelLabel = auto?.model && (MODEL_LABELS[auto.model] || auto.model)
+export function RoundLesson({ message, node, withdrawn, canTeach, currentModel, onRetry }) {
+  if (!node) return null
+  const { actual, effect, variation, feedback, repeated, status, model, text, error } = message
+  const changedModel = model && model !== currentModel
+  const modelLabel = model && (MODEL_LABELS[model] || model)
+  const canRetry = canTeach && (!model || changedModel || status === 'failed')
+  const retryLabel = changedModel ? '用新模型重讲' : model ? '重试讲解' : '请 AI 讲解'
+  const title = `第 ${node.moveNumber} 回合 · ${repeated ? '重讲' : '电脑应手'} ${node.san}`
+
   return (
-    <section className="teaching-note" aria-label="本回合讲解">
-      <h3>{title}</h3>
-      <p>{actual}。</p>
-      {auto?.status === 'done' ? <p>{auto.text}</p> : effect && <p>{effect}</p>}
-      {auto?.status === 'pending' && <p className="muted" role="status">正在生成 AI 讲解…{modelLabel}</p>}
-      {auto?.status === 'done' && <p className="muted">{modelLabel}</p>}
-      {changedModel && auto.status !== 'failed' && (
-        <button type="button" onClick={onRetry}>用新模型重讲</button>
-      )}
-      {auto?.status === 'failed' && (
-        <div className="teaching-actions">
-          <span className="muted" role="status">{modelLabel} · {auto.error || '讲解暂时不可用'}</span>
-          <button type="button" onClick={onRetry}>重试讲解</button>
-        </div>
-      )}
-      <AnalysisLine text={variation} />
-      {feedback && (
-        <div className="round-feedback">
-          <p>{feedback.text}</p>
-          <AnalysisLine text={feedback.counter} label="看可能的反击" />
-          <AnalysisLine text={feedback.better} label="看另一个选择" />
-        </div>
-      )}
+    <section className="message lesson">
+      <div className="round-lesson-heading">
+        <span className="message-role">{title}</span>
+        {withdrawn && <span className="withdrawn-mark">已撤回</span>}
+      </div>
+      <div className="teaching-note">
+        {!repeated && actual && actual !== node.san && <p>{actual}。</p>}
+        {status === 'done' ? <p>{text}</p> : !repeated && effect && <p>{effect}</p>}
+        {status === 'done' && <p className="message-source">{modelLabel}</p>}
+        {status === 'queued' && (
+          <p className="muted" role="status">{canTeach ? `等待 ${modelLabel || 'AI'} 讲解…` : '等待连接讲解服务'}</p>
+        )}
+        {status === 'failed' && <p className="muted" role="status">{modelLabel} · {error || '讲解暂时不可用'}</p>}
+        {canRetry && <button type="button" onClick={() => onRetry(message)}>{retryLabel}</button>}
+        {!repeated && status === 'done' && effect && effect !== text && <AnalysisLine text={effect} label="看程序讲解" />}
+        {!repeated && <AnalysisLine text={variation} />}
+        {feedback && (
+          <div className="round-feedback">
+            <p>{feedback.text}</p>
+            <AnalysisLine text={feedback.counter} label="看可能的反击" />
+            <AnalysisLine text={feedback.better} label="看另一个选择" />
+          </div>
+        )}
+      </div>
     </section>
   )
 }

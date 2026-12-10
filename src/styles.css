@@ -1119,3 +1119,27 @@ button.game-card:hover:not(:disabled) {
 .classic-model {
   margin-top: 8px;
 }
+
+.message.lesson {
+  align-self: stretch;
+  flex-shrink: 0;
+  max-width: 100%;
+}
+
+.message.lesson .teaching-note {
+  max-height: none;
+  overflow: visible;
+}
+
+.round-lesson-heading {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+.round-lesson-heading .withdrawn-mark {
+  padding: 1px 6px;
+  border: 1px dashed var(--line-strong);
+  border-radius: 6px;
+}

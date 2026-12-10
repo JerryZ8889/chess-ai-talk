@@ -4,13 +4,14 @@ import { BoardFrame } from '../components/BoardPanel.jsx'
 import ChatPanel from '../components/ChatPanel.jsx'
 import MoveRecord from '../components/MoveRecord.jsx'
 import UserBar from '../components/UserBar.jsx'
-import { MoveHint, PromotionChoice, RoundLesson } from '../components/TeachingPanels.jsx'
+import { MoveHint, PromotionChoice } from '../components/TeachingPanels.jsx'
 import { useTeachingModels } from '../lib/useTeachingModels.js'
 import { useGameTeaching } from '../lib/useGameTeaching.js'
 import { matchingClassic } from '../lib/classics.js'
 import { playUci } from '../lib/chessAnalysis.js'
 import { calculateMove } from '../lib/stockfish.js'
 import { userHeaders } from '../lib/session.js'
+import { chatTimeline, createRoundLesson } from '../lib/roundLessons.js'
 import { gameStorageKey } from '../lib/gameStorage.js'
 import {
   ROOT_ID,
@@ -101,6 +102,8 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
   const [freshId, setFreshId] = useState(null)
   const models = useTeachingModels()
   const { mode, model, fallbackModels } = models
+  const engineLessonModel = useRef(null)
+  engineLessonModel.current = mode === 'mock' || mode === 'offline' ? null : model
   const [difficulty, setDifficulty] = useState(() => {
     const saved = localStorage.getItem(DIFFICULTY_STORAGE_KEY)
     // 以前存过的「难」已取消，回到「中」
@@ -117,10 +120,14 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
   const engineFailure = engineStatus?.position === currentNode.id && engineStatus.failed
   const thinking = cloudChecked && needsEngine && !engineFailure
   const boardDisabled = !cloudChecked || gameOver || needsEngine || Boolean(promotion)
-  const activeNodes = useMemo(() => getActiveNodes(state), [state])
+  const activeNodes = useMemo(() => getActiveNodes(state), [state.nodes, state.currentId])
   const opening = matchingClassic(activeNodes)
-  const withdrawnNodes = useMemo(() => getWithdrawnNodes(state), [state])
-  const teaching = useGameTeaching({ user, state, setState, activeNodes, withdrawnNodes, model, fallbackModels, mode, freshId })
+  const withdrawnNodes = useMemo(() => getWithdrawnNodes(state), [state.nodes, state.currentId])
+  const timeline = useMemo(() => chatTimeline(
+    state.messages, [...activeNodes, ...withdrawnNodes].filter((node) => node.color === 'b')
+  ), [state.messages, activeNodes, withdrawnNodes])
+  const withdrawnIds = useMemo(() => new Set(withdrawnNodes.map((node) => node.id)), [withdrawnNodes])
+  const teaching = useGameTeaching({ user, state, setState, activeNodes, withdrawnNodes, model, fallbackModels, mode, freshId, cloudChecked })
 
 
   const lastMove = currentNode.id === ROOT_ID
@@ -277,10 +284,8 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
       source: 'user'
     })
     userNode.legalMoves = serializeMoves(legal)
-    const nextState = addNode(state, userNode)
-
     teaching.clearHint()
-    setState(nextState)
+    setState((previous) => previous.currentId === currentNode.id ? addNode(previous, userNode) : previous)
     setSelectedSquare(null)
     setDragSource(null)
     return true
@@ -310,8 +315,12 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
         node.legalMoves = legalMoves
         node.engineLines = result.lines
         node.difficulty = difficulty
+        const lesson = createRoundLesson(node, engineLessonModel.current)
         setFreshId(node.id)
-        setState((previous) => previous.currentId === position ? addNode(previous, node) : previous)
+        setState((previous) => {
+          if (previous.currentId !== position) return previous
+          return { ...addNode(previous, node), messages: [...previous.messages, lesson] }
+        })
       })
       .catch(() => {
         if (!run.signal.aborted) setEngineStatus({ position, failed: true })
@@ -441,10 +450,13 @@ export default function GamePage({ user, gameId, onBack, onNewGame, onLogout, on
         </section>
 
         <ChatPanel
-          messages={state.messages}
+          messages={timeline}
+          nodes={state.nodes}
+          withdrawnIds={withdrawnIds}
+          canTeach={teaching.canTeach}
+          onRetryLesson={teaching.retryLesson}
           onSend={teaching.send}
           sending={teaching.sending}
-          lesson={<RoundLesson lesson={teaching.lesson} onRetry={teaching.retryLesson} currentModel={model} />}
           models={models}
         />
 

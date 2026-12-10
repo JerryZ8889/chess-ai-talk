@@ -1,3 +1,4 @@
+import { RoundLesson } from './TeachingPanels.jsx'
 import TeachingModelPicker from './TeachingModelPicker.jsx'
 import { MODEL_LABELS } from '../lib/useTeachingModels.js'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
@@ -39,7 +40,10 @@ function MessageText({ text }) {
 
 export default function ChatPanel({
   messages,
-  lesson,
+  nodes,
+  withdrawnIds,
+  canTeach,
+  onRetryLesson,
   onSend,
   sending,
   models
@@ -48,29 +52,25 @@ export default function ChatPanel({
   const narrow = useNarrowScreen()
   const inputRef = useRef(null)
   const messagesRef = useRef(null)
-  const messageElsRef = useRef({})
-  const lastUserMessageIdRef = useRef(null)
-  const justSentRef = useRef(false)
+  const followTail = useRef(true)
+  const justSent = useRef(false)
 
-  // 两种滚动：
-  // - 自己刚发的问题：把这条滚到对话区最上方，下面接着看回答；AI 回答追加时不再滚动
-  // - 进入对局页、或云端读回了这局的对话：直接滚到最底下，看到最新的内容
+  // 跟随最新消息时才自动滚动，回看旧消息时保持阅读位置。
+  function rememberScroll(event) {
+    const box = event.currentTarget
+    followTail.current = box.scrollHeight - box.scrollTop - box.clientHeight <= 48
+  }
+
   useLayoutEffect(() => {
-    const lastUser = [...messages].reverse().find((message) => message.role === 'user')
-    if (!lastUser || lastUser.id === lastUserMessageIdRef.current) return
-    lastUserMessageIdRef.current = lastUser.id
-    const container = messagesRef.current
-    if (!container) return
-    if (justSentRef.current) {
-      justSentRef.current = false
-      const el = messageElsRef.current[lastUser.id]
-      if (el) {
-        const offset = el.getBoundingClientRect().top - container.getBoundingClientRect().top
-        container.scrollTop += offset
-      }
-    } else {
-      container.scrollTop = container.scrollHeight
+    const box = messagesRef.current
+    if (!box) return
+    if (justSent.current) {
+      justSent.current = false
+      const question = [...box.querySelectorAll('.message.user')].at(-1)
+      if (question) box.scrollTop += question.getBoundingClientRect().top - box.getBoundingClientRect().top
+      return
     }
+    if (followTail.current) box.scrollTop = box.scrollHeight
   }, [messages])
 
   // 输入框初始一行，随文字增高，最多三行；超过后内部滚动
@@ -94,7 +94,7 @@ export default function ChatPanel({
     event.preventDefault()
     const value = text.trim()
     if (!value || sending) return
-    justSentRef.current = true
+    justSent.current = true
     onSend(value)
     setText('')
   }
@@ -119,22 +119,24 @@ export default function ChatPanel({
           </div>
         </div>
 
-        {lesson}
-        <div className="messages" ref={messagesRef}>
+        <div className="messages" ref={messagesRef} onScroll={rememberScroll}>
           {messages.length === 0 && (
             <div className="empty-message">
               比如问：「刚才你为什么走那步？」「我下一步走什么好？」
             </div>
           )}
-          {messages.map((message) => (
-            <div
+          {messages.map((message) => message.role === 'lesson' ? (
+            <RoundLesson
               key={message.id}
-              ref={(el) => {
-                if (el) messageElsRef.current[message.id] = el
-                else delete messageElsRef.current[message.id]
-              }}
-              className={`message ${message.role}`}
-            >
+              message={message}
+              node={nodes[message.nodeId]}
+              withdrawn={withdrawnIds.has(message.nodeId)}
+              canTeach={canTeach}
+              currentModel={models.model}
+              onRetry={onRetryLesson}
+            />
+          ) : (
+            <div key={message.id} className={`message ${message.role}`}>
               <div className="message-role">{message.role === 'user' ? '你（白方）' : message.source === 'program' ? '程序分析' : message.context ? 'AI 讲解' : '黑方'}</div>
               {message.context && <div className="message-source">{message.context}{message.model ? ` · ${MODEL_LABELS[message.model] || message.model}` : ''}</div>}
               <div className="message-bubble"><MessageText text={message.text} /></div>
