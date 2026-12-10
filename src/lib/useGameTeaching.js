@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { Chess } from 'chess.js'
 import { analyzeChoices, calculateMove } from './stockfish.js'
 import { compareLines, describeMove, formatLine, hintFor, teachingPoints, verifyLine } from './chessAnalysis.js'
-import { lineToNode, localCoachAnswer, questionTarget, readCoachFacts, requestCoach, resolveCandidate } from './coach.js'
+import { answerCenterQuestion, lineToNode, localCoachAnswer, questionTarget, readCoachFacts, requestCoach, resolveCandidate } from './coach.js'
 import { buildGameAt, makeNodeId, ROOT_ID, stepLabel } from './gameTree.js'
 
 export function useGameTeaching({ user, state, setState, activeNodes, withdrawnNodes, model, fallbackModels, mode, freshId }) {
@@ -42,8 +42,8 @@ export function useGameTeaching({ user, state, setState, activeNodes, withdrawnN
       .then((data) => {
         if (!run.signal.aborted) setLesson({ position: node.id, status: 'done', model: data.model || model, text: data.answer })
       })
-      .catch(() => {
-        if (!run.signal.aborted) setLesson({ position: node.id, status: 'failed', model })
+      .catch((error) => {
+        if (!run.signal.aborted) setLesson({ position: node.id, status: 'failed', model, error: error.message })
       })
     return () => run.abort()
     // 当前讲解用启动时的模型。换模型或保存聊天都不重发。
@@ -170,10 +170,10 @@ export function useGameTeaching({ user, state, setState, activeNodes, withdrawnN
       }
       if (!answer) {
         const facts = readCoachFacts(payload)
-        const evidence = localCoachAnswer(facts)
-        answer = evidence
+        const centerAnswer = answerCenterQuestion(facts, question)
+        answer = centerAnswer || localCoachAnswer(facts)
         // 具体候选的合法性和对比由同一走棋前局面直接生成。
-        if (mode === 'llm' && !payload.hypothesis && !asked.advice) {
+        if (mode === 'llm' && !payload.hypothesis && !asked.advice && !centerAnswer) {
           for (const chosen of [model, ...fallbackModels]) {
             if (run.signal.aborted) break
             try {

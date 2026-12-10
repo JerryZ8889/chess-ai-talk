@@ -1,5 +1,5 @@
 import { Chess } from 'chess.js'
-import { describeMove, compareLines, moveEffects, playUci, uciOf, verifyLine } from './chessAnalysis.js'
+import { describeCenterControl, describeMove, compareLines, moveEffects, playUci, uciOf, verifyLine } from './chessAnalysis.js'
 import { getPathToRoot } from './gameTree.js'
 
 const CN_PIECES = { 兵: 'p', 马: 'n', 象: 'b', 车: 'r', 后: 'q', 王: 'k' }
@@ -133,6 +133,11 @@ export function readCoachFacts({ moves, focus, lines, comparison, hypothesis, wi
   return { history, game: position, actual, lines: verified, bestLine, playedLine, verdict, reverse, alternative, withdrawn: withdrawn === true }
 }
 
+export function answerCenterQuestion(facts, question) {
+  if (!facts?.actual || !/(?:控制|攻击).{0,8}(?:哪些|哪几个|什么)中心格/.test(question)) return ''
+  return `${facts.withdrawn ? '这一步已经撤回。' : ''}${describeCenterControl(facts.actual)}`
+}
+
 export function localCoachAnswer(facts) {
   if (!facts) return ''
   const { actual, alternative, bestLine, playedLine, verdict, reverse, withdrawn, lines, game } = facts
@@ -175,8 +180,7 @@ export async function requestCoach(user, payload, model, signal) {
     body: JSON.stringify({ ...payload, model }),
     signal
   })
-  if (!response.ok) throw new Error('讲解暂时不可用')
-  const data = await response.json()
-  if (!data.answer) throw new Error('讲解暂时不可用')
+  const data = await response.json().catch(() => ({}))
+  if (!response.ok || !data.answer) throw new Error(data.error || '讲解暂时不可用')
   return data
 }

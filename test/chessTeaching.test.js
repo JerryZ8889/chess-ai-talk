@@ -4,7 +4,7 @@ import { Chess } from 'chess.js'
 import { addNode, buildActiveGame, createInitialState, getUndoTargetId, normalizeState } from '../src/lib/gameTree.js'
 import { compareLines, hintFor, moveEffects, teachingPoints, playUci, uciOf, verifyLine } from '../src/lib/chessAnalysis.js'
 import { CLASSICS, classicGameAt, matchingClassic } from '../src/lib/classics.js'
-import { localCoachAnswer, questionTarget, readCoachFacts, resolveCandidate } from '../src/lib/coach.js'
+import { answerCenterQuestion, localCoachAnswer, questionTarget, readCoachFacts, resolveCandidate } from '../src/lib/coach.js'
 import { parseInfo } from '../src/lib/stockfish.js'
 import { summarizeGame } from '../src/lib/gameStorage.js'
 
@@ -94,6 +94,10 @@ test('走法效果从落子前后推导，标明有威胁的棋子受到新保�
   assert.match(moveEffects(move).at(-1), /控制.*d4/)
   const open = playUci(gameWith('e4'), 'e7e5')
   assert.match(teachingPoints(open).at(0), /占住了中心的 e5.*d4/)
+  const wing = playUci(gameWith('e4'), 'a7a6')
+  assert.match(teachingPoints(wing).at(0), /a6 的兵能攻击 b5/)
+  assert.match(answerCenterQuestion({ actual: open }, '落下后控制了哪些中心格？'), /e5 的兵控制 d4.*占据.*e5/)
+  assert.equal(answerCenterQuestion({ actual: open }, '黑方为什么这么走？'), '')
   const opera = CLASSICS[0]
   const replies = opera.moves.slice(opera.startPly + 1)
   assert.match(teachingPoints(opera.answer, replies)[0], /唯一合法应手.*将死/)

@@ -1,5 +1,6 @@
 import { Chess } from 'chess.js'
 
+const CENTER = ['d4', 'e4', 'd5', 'e5']
 const PIECE_CN = { p: '兵', n: '马', b: '象', r: '车', q: '后', k: '王' }
 export const uciOf = (move) => `${move.from}${move.to}${move.promotion || ''}`
 
@@ -39,10 +40,9 @@ export function moveEffects(move) {
     && after.attackers(piece.square, enemy).length)
   const targets = changed.filter((piece) => piece.color !== move.color && piece.type !== 'k')
   const name = (piece) => `${piece.square} 的${PIECE_CN[piece.type]}`
-  const center = ['d4', 'e4', 'd5', 'e5']
-  const control = center.filter((square) => after.attackers(square, move.color).includes(move.to)
+  const control = CENTER.filter((square) => after.attackers(square, move.color).includes(move.to)
     && !before.attackers(square, move.color).includes(move.from))
-  const centerEffect = center.includes(move.to)
+  const centerEffect = CENTER.includes(move.to)
     ? `这步占住了中心的 ${move.to}${control.length ? `，新控制了 ${control.join('、')}` : ''}。`
     : control.length ? `移动后的棋子新控制了中心的 ${control.join('、')}。` : ''
   return [
@@ -50,6 +50,15 @@ export function moveEffects(move) {
     targets.length ? `这枚棋子新攻击了 ${targets.map(name).join('、')}。能否安全吃子仍要看实际应手。` : '',
     centerEffect
   ].filter(Boolean)
+}
+
+export function describeCenterControl(move) {
+  const after = new Chess(move.after)
+  const controlled = CENTER.filter((square) => after.attackers(square, move.color).includes(move.to))
+  const piece = `${move.to} 的${PIECE_CN[move.promotion || move.piece]}`
+  const occupied = CENTER.includes(move.to) ? `。它还占据了中心的 ${move.to}` : ''
+  const attacks = controlled.length ? `控制 ${controlled.join('、')}` : '没有直接攻击中心四格'
+  return `这步走完后，${piece}${attacks}${occupied}。`
 }
 
 export function teachingPoints(move, continuation = []) {
@@ -74,10 +83,18 @@ export function teachingPoints(move, continuation = []) {
   for (const effect of moveEffects(move)) {
     const principle = effect.includes('保护') ? '判断一个子能不能吃，先找保护它的棋子，再核对对方能否吃回。'
       : effect.includes('攻击') ? '下棋时先找新的攻击目标，再算对手最直接的回应。'
-        : '开局可以看看这一步占了哪个中心格，也看看它从当前位置控制了哪些格。'
+        : '开局看中心时，留意棋子踩在哪一格，也留意它能攻击哪些格。'
     points.push(`${effect}${principle}`)
   }
   if (move.captured) points.push(`这一步吃掉了对方的${PIECE_CN[move.captured]}。想吃子时，接着检查对方的将军和吃回。`)
+  if (!points.length && move.piece === 'p' && !move.promotion) {
+    const [file, rank] = move.to
+    const next = Number(rank) + (move.color === 'w' ? 1 : -1)
+    const squares = [file.charCodeAt(0) - 1, file.charCodeAt(0) + 1]
+      .filter((column) => column >= 97 && column <= 104)
+      .map((column) => `${String.fromCharCode(column)}${next}`)
+    if (squares.length) points.push(`走到 ${move.to} 的兵能攻击 ${squares.join('、')}。看边兵时，留意它改变了对手哪些落点的安全性。`)
+  }
   if (!points.length) {
     points.push(`${describeMove(move)}。复盘这种走法时，先检查对手下一手能将军、能吃子，还是有别的直接威胁。`)
   }

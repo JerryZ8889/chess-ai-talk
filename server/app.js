@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { createClient } from '@supabase/supabase-js'
 import { findUserById, findUserByName, publicUser } from './users.js'
 import { moveEffects, teachingPoints, uciOf, verifyLine } from '../src/lib/chessAnalysis.js'
-import { localCoachAnswer, readCoachFacts } from '../src/lib/coach.js'
+import { answerCenterQuestion, localCoachAnswer, readCoachFacts } from '../src/lib/coach.js'
 import { summarizeGame } from '../src/lib/gameStorage.js'
 
 const app = express()
@@ -511,8 +511,9 @@ app.post('/api/coach', requireUser, async (req, res) => {
   if (!facts || (automatic && facts.actual?.color !== 'b') || (exercise && !facts.actual)) {
     return res.status(400).json({ error: '棋谱或讲解局面无效' })
   }
-  if (!automatic && !exercise && facts.alternative) {
-    return res.json({ answer: localCoachAnswer(facts), source: 'program' })
+  if (!automatic && !exercise) {
+    const direct = facts.alternative ? localCoachAnswer(facts) : answerCenterQuestion(facts, question)
+    if (direct) return res.json({ answer: direct, source: 'program' })
   }
   if (MODE !== 'llm') return res.status(503).json({ error: '当前使用程序分析' })
   const cancel = new AbortController()

@@ -28,7 +28,7 @@ export function RoundLesson({ lesson, onRetry, currentModel }) {
       )}
       {auto?.status === 'failed' && (
         <div className="teaching-actions">
-          <span className="muted" role="status">AI 讲解暂时不可用</span>
+          <span className="muted" role="status">{modelLabel} · {auto.error || '讲解暂时不可用'}</span>
           <button type="button" onClick={onRetry}>重试讲解</button>
         </div>
       )}

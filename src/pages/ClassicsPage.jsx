@@ -104,8 +104,8 @@ function Practice({ entry, user, models }) {
         comparison: { best: comparison?.best, played: submission.uci }
       }, model, run.signal)
       if (!run.signal.aborted) setCoach({ status: 'done', model, text: response.answer })
-    } catch {
-      if (!run.signal.aborted) setCoach({ status: 'failed' })
+    } catch (error) {
+      if (!run.signal.aborted) setCoach({ status: 'failed', error: error.message })
     } finally {
       if (coachRun.current === run) coachRun.current = null
     }
@@ -178,7 +178,7 @@ function Practice({ entry, user, models }) {
             {played?.pv.length > 1 && submission.uci !== actualUci && best?.pv[0] !== submission.uci &&
               <AnalysisLine text={formatLine(before, played.pv)} label="看你所选走法的一种变化" />}
             {coach?.status === 'done' && <p className="teaching-note">{coach.text}</p>}
-            {coach?.status === 'failed' && <p className="muted" role="status">AI 讲解暂时不可用。</p>}
+            {coach?.status === 'failed' && <p className="muted" role="status">{coach.error || 'AI 讲解暂时不可用'}</p>}
             <div className="classic-actions">
               {replayPly === null && <button type="button" className="primary" onClick={() => setReplayPly(entry.startPly)}>从这里复盘</button>}
               <button type="button" onClick={reset}>再练一次</button>
